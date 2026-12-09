@@ -45,18 +45,19 @@ function registerAdminHandlers({ bot, db, binancePay, config, sessions }) {
       `🛡️ <b>ADMIN CONTROL PANEL</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
       `💰 <b>Verified Revenue:</b> <b>$${escapeHtml(stats.totalRevenueUsdt)} USDT</b>\n` +
-      `✅ <b>Completed Sales:</b> <b>${stats.completedOrders}</b> (${stats.unitsSold} Accs sold)\n` +
-      `📦 <b>Available Stock:</b> <b>${stats.availableStock} Account(s)</b>\n` +
+      `👛 <b>Total User Balances:</b> <b>$${escapeHtml(stats.totalUserBalancesUsdt)} USDT</b>\n` +
+      `✅ <b>Delivered Sales:</b> <b>${stats.completedOrders}</b> (${stats.unitsSold} Accs sold)\n` +
+      `📦 <b>Internal Stock:</b> <b>${stats.availableStock} Account(s)</b>\n` +
       `🟡 <b>Pending Invoices:</b> ${stats.pendingOrders}${awaitingWarn}\n` +
       `👥 <b>Total Users:</b> ${stats.totalUsers}\n` +
       `🚩 <b>Security Flags Logged:</b> ${stats.securityFlags}\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
       `⚙️ <b>Current Store Config:</b>\n` +
-      `• <b>Status:</b> ${storeStatus}\n` +
-      `• <b>Single Price:</b> $${escapeHtml(s.single_price_usdt)} USDT\n` +
+      `• <b>Status:</b> ${storeStatus} (Min Qty: ${escapeHtml(s.min_order_qty || '2')})\n` +
+      `• <b>Standard Price:</b> $${escapeHtml(s.single_price_usdt)} USDT\n` +
       `• <b>Bulk (${escapeHtml(s.bulk_min_qty)}–${escapeHtml(s.max_order_qty)}):</b> $${escapeHtml(s.bulk_price_usdt)} USDT\n` +
       `• <b>Binance Pay ID:</b> <code>${escapeHtml(payId)}</code>\n` +
-      `• <b>Binance API:</b> ${apiReady} (Strict Note: ${strictNote})\n` +
+      `• <b>Binance API + All USDT Nets:</b> ${apiReady} (Strict Note: ${strictNote})\n` +
       `• <b>Support:</b> @${escapeHtml(support.replace(/^@+/, ''))}`;
 
     const keyboard = Markup.inlineKeyboard([
@@ -131,6 +132,42 @@ function registerAdminHandlers({ bot, db, binancePay, config, sessions }) {
 
     const { html, keyboard } = renderAdminDashboardPayload();
     await ctx.reply(html, { parse_mode: 'HTML', ...keyboard });
+  });
+
+  bot.command('balance', async (ctx) => {
+    if (!ensureAdmin(ctx)) return;
+    const parts = (ctx.message.text || '').trim().split(/\s+/);
+    const targetId = Number(parts[1]);
+    if (!Number.isInteger(targetId)) {
+      return ctx.reply(
+        'Usage:\n' +
+          '• Check balance: <code>/balance &lt;user_id&gt;</code>\n' +
+          '• Adjust balance: <code>/balance &lt;user_id&gt; +35</code> or <code>/balance &lt;user_id&gt; -70</code>',
+        { parse_mode: 'HTML' }
+      );
+    }
+
+    if (!parts[2]) {
+      const bal = db.getUserWalletBalance(targetId);
+      return ctx.reply(
+        `👛 User <code>${targetId}</code> Balance: <b>$${escapeHtml(bal.balanceUsdt)} USDT</b>`,
+        { parse_mode: 'HTML' }
+      );
+    }
+
+    try {
+      const updated = db.adjustUserWalletBalance({
+        telegramId: targetId,
+        deltaUsdt: parts[2],
+        note: `Admin manual adjustment (${parts[2]} USDT)`,
+      });
+      return ctx.reply(
+        `✅ Updated User <code>${targetId}</code> Balance: <b>$${escapeHtml(updated.balanceUsdt)} USDT</b>`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (err) {
+      return ctx.reply(`❌ ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
+    }
   });
 
   bot.command('admin', async (ctx) => {
@@ -576,11 +613,12 @@ function registerAdminHandlers({ bot, db, binancePay, config, sessions }) {
         ctx,
         `✅ <b>BINANCE API CONNECTION SUCCESSFUL!</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━\n` +
-          `🟢 <b>Endpoint:</b> <code>GET /sapi/v1/pay/transactions</code>\n` +
+          `🟢 <b>Binance Pay Endpoint:</b> <code>GET /sapi/v1/pay/transactions</code>\n` +
+          `🌐 <b>Active USDT Networks:</b> <b>${diag.usdtNetworkCount || 0} Networks Live</b>\n` +
           `⚡ <b>Response Latency:</b> ${diag.latencyMs} ms\n` +
           `🕒 <b>Server Clock Drift Offset:</b> ${diag.clockOffsetMs} ms (Auto-Synced)\n` +
           `📊 <b>Recent Pay Records Visible:</b> ${diag.recentTxCount}\n\n` +
-          `<i>Your Binance auto-pay verification is live and ready!</i>`,
+          `<i>Both Binance ID Pay &amp; All-Network USDT Auto-Verification are live!</i>`,
         Markup.inlineKeyboard([
           [Markup.button.callback('🏦 Security Menu', 'admin:security_menu')],
           [Markup.button.callback('🔙 Admin Dashboard', 'admin:home')],
@@ -652,10 +690,10 @@ function registerAdminHandlers({ bot, db, binancePay, config, sessions }) {
             .join('\n');
 
     const awaitingButtons = orders
-      .filter((o) => o.status === 'PAID_AWAITING_STOCK')
+      .filter((o) => ['CREDITED_TO_BALANCE', 'PAID_AWAITING_STOCK'].includes(o.status))
       .map((o) => [
         Markup.button.callback(
-          `⚡ Fulfill ${o.order_code} (${o.shortfall_qty} Accs)`,
+          `⚡ Deliver ${o.order_code} (${o.shortfall_qty || o.quantity} Accs) & Deduct Bal`,
           `admin:fulfill:${o.order_code}`
         ),
       ]);
@@ -905,10 +943,13 @@ function registerAdminHandlers({ bot, db, binancePay, config, sessions }) {
         }
 
         const extraRows = [];
-        if (order && order.status === 'PAID_AWAITING_STOCK') {
+        if (
+          order &&
+          ['CREDITED_TO_BALANCE', 'PAID_AWAITING_STOCK'].includes(order.status)
+        ) {
           extraRows.push([
             Markup.button.callback(
-              `⚡ Fulfill Remaining (${order.shortfall_qty})`,
+              `⚡ Deliver (${order.shortfall_qty || order.quantity} Accs) & Deduct Balance`,
               `admin:fulfill:${order.order_code}`
             ),
           ]);

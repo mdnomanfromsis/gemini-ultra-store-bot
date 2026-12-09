@@ -20,8 +20,9 @@ function getSupportInlineButton(rawSupportUsername, label = '💬 Customer Suppo
 
 function buildMainReplyKeyboard(isAdminUser = false) {
   const rows = [
-    ['🛒 Buy Gemini Ultra', '📦 My Orders'],
-    ['📊 Pricing & Stock', '💬 Customer Support'],
+    ['🛒 Buy Gemini Ultra', '💰 My Balance'],
+    ['📦 My Orders', '📊 Pricing Tiers'],
+    ['💬 Customer Support'],
   ];
   if (isAdminUser) {
     rows.push(['🛡️ Admin Panel']);
@@ -38,7 +39,7 @@ function buildDeliveryTxtBuffer(order, credentials) {
     `Package        : ${order.product_name}`,
     `Quantity       : ${credentials.length} Account(s)`,
     `Total Paid     : ${order.total_usdt} USDT`,
-    `Binance Ref    : ${order.binance_order_id || 'Verified'}`,
+    `Payment Ref    : ${order.binance_order_id || order.payment_method || 'Verified'}`,
     `Delivered At   : ${formatTimestampUtc(order.completed_at_ms || Date.now())}`,
     '====================================================',
     '               DELIVERED CREDENTIALS                ',
@@ -109,7 +110,7 @@ async function sendDeliveredAccountsToChat({
       chatId,
       { source: buffer, filename },
       {
-        caption: `📄 Bulk Account Credentials — Order #${order.order_code} (${credentials.length} Accounts)`,
+        caption: `📄 Account Credentials — Order #${order.order_code} (${credentials.length} Accounts)`,
       }
     );
   }
@@ -122,9 +123,7 @@ async function notifyAllAdmins(telegram, adminIds, htmlText, extra = {}) {
         parse_mode: 'HTML',
         ...extra,
       });
-    } catch (_) {
-      // Ignore if admin hasn't started the bot yet
-    }
+    } catch (_) {}
   }
 }
 

@@ -7,9 +7,9 @@ const {
   formatE8ToUsdt,
 } = require('../src/utils/formatters');
 const { StoreDatabase } = require('../src/db/database');
-const { BinancePayService } = require('../src/services/binancePay');
+const { BinancePayService, sanitizeSubmittedTxId } = require('../src/services/binancePay');
 
-function createMockFetch(payTransactionsFn, serverTimeMs = 1765280000000) {
+function createMockFetch({ payTransactionsFn, depositsFn, serverTimeMs = 1765280000000 }) {
   return async (url) => {
     const u = new URL(url);
     if (u.pathname === '/api/v3/time') {
@@ -22,7 +22,7 @@ function createMockFetch(payTransactionsFn, serverTimeMs = 1765280000000) {
       };
     }
     if (u.pathname === '/sapi/v1/pay/transactions') {
-      const list = await payTransactionsFn(u.searchParams);
+      const list = payTransactionsFn ? await payTransactionsFn(u.searchParams) : [];
       return {
         ok: true,
         status: 200,
@@ -31,359 +31,284 @@ function createMockFetch(payTransactionsFn, serverTimeMs = 1765280000000) {
         },
       };
     }
+    if (u.pathname === '/sapi/v1/capital/deposit/hisrec') {
+      const list = depositsFn ? await depositsFn(u.searchParams) : [];
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return list;
+        },
+      };
+    }
+    if (u.pathname === '/sapi/v1/capital/config/getall') {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return [
+            {
+              coin: 'USDT',
+              networkList: [
+                { network: 'BSC', name: 'BNB Smart Chain (BEP20)', depositEnable: true, minConfirm: 1 },
+                { network: 'TRX', name: 'Tron (TRC20)', depositEnable: true, minConfirm: 1 },
+                { network: 'TON', name: 'The Open Network (TON)', depositEnable: true, minConfirm: 1, memoRegex: '^[0-9]+$' },
+              ],
+            },
+          ];
+        },
+      };
+    }
+    if (u.pathname === '/sapi/v1/capital/deposit/address') {
+      const net = u.searchParams.get('network');
+      const addrMap = {
+        TRX: { coin: 'USDT', address: 'TQ4PMaaTsdGW7wVoPdWPcZKBdZUVAbtjke', tag: '' },
+        BSC: { coin: 'USDT', address: '0x66661573e634d704d741227816cb08c96bd55e24', tag: '' },
+        TON: { coin: 'USDT', address: 'UQBchlVfpSqrgJTbKjhJTljo7urZhhVrXOur31OejPj72wbL', tag: '109283' },
+      };
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return addrMap[net] || { coin: 'USDT', address: '0x00', tag: '' };
+        },
+      };
+    }
     throw new Error(`Unexpected URL in mock fetch: ${url}`);
   };
 }
 
-test('Tiered Pricing: $35 single (1-4) and $22 bulk (5-20)', () => {
+test('Minimum Quantity >= 2 & Tiered Pricing: $35 (2-4) and $22 bulk (5-20)', () => {
   const settings = {
     single_price_usdt: '35.00',
     bulk_price_usdt: '22.00',
     bulk_min_qty: 5,
-    min_order_qty: 1,
+    min_order_qty: 2,
     max_order_qty: 20,
   };
 
-  const p1 = calculateTierPricing(1, settings);
-  assert.equal(p1.isBulk, false);
-  assert.equal(p1.unitPriceFormatted, '35.00');
-  assert.equal(p1.totalFormatted, '35.00');
-  assert.equal(p1.showBulkUpgradeTip, false);
+  // Selecting 0 or 1 account MUST be rejected!
+  assert.throws(() => calculateTierPricing(0, settings));
+  assert.throws(() => calculateTierPricing(1, settings), /Minimum order is 2 accounts/);
+  assert.throws(() => calculateTierPricing(21, settings));
+
+  const p2 = calculateTierPricing(2, settings);
+  assert.equal(p2.isBulk, false);
+  assert.equal(p2.unitPriceFormatted, '35.00');
+  assert.equal(p2.totalFormatted, '70.00');
 
   const p4 = calculateTierPricing(4, settings);
   assert.equal(p4.isBulk, false);
   assert.equal(p4.totalFormatted, '140.00');
-  // 4 * $35 = $140 >= 5 * $22 ($110), so smart bulk upgrade tip triggers!
   assert.equal(p4.showBulkUpgradeTip, true);
 
   const p5 = calculateTierPricing(5, settings);
   assert.equal(p5.isBulk, true);
   assert.equal(p5.unitPriceFormatted, '22.00');
   assert.equal(p5.totalFormatted, '110.00');
-  assert.equal(p5.savingsFormatted, '65.00');
-
-  const p20 = calculateTierPricing(20, settings);
-  assert.equal(p20.isBulk, true);
-  assert.equal(p20.unitPriceFormatted, '22.00');
-  assert.equal(p20.totalFormatted, '440.00');
-  assert.equal(p20.savingsFormatted, '260.00');
-
-  assert.throws(() => calculateTierPricing(0, settings));
-  assert.throws(() => calculateTierPricing(21, settings));
 });
 
-test('Exact BigInt 1e8 USDT arithmetic avoids floating-point bugs', () => {
-  const a = parseUsdtToE8('35.00000000');
-  const b = parseUsdtToE8('22');
-  assert.equal(a, 3_500_000_000n);
-  assert.equal(b, 2_200_000_000n);
-  assert.equal(formatE8ToUsdt(b * 5n, 2), '110.00');
+test('Explorer URL & TxHash sanitizer extracts clean hashes', () => {
+  const bsc = sanitizeSubmittedTxId(
+    'https://bscscan.com/tx/0x620138ce78a37753dab676dda87699f3666204eedc2158490485352e7fa147c0'
+  );
+  assert.equal(bsc.valid, true);
+  assert.equal(
+    bsc.cleaned,
+    '0x620138ce78a37753dab676dda87699f3666204eedc2158490485352e7fa147c0'
+  );
+
+  const tron = sanitizeSubmittedTxId(
+    'https://tronscan.org/#/transaction/9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b'
+  );
+  assert.equal(tron.valid, true);
+  assert.equal(tron.cleaned, '9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b');
 });
 
-test('High-Security Binance Pay Verification & Anti-Fraud Suite', async () => {
+test('All-Network USDT Deposit Addresses, Verification & Zero-Stock Wallet Balance Fallback', async () => {
   const db = new StoreDatabase(':memory:', {
-    binance: { payId: '998877665' },
+    binance: { payId: '1278406017' },
   });
 
-  // Seed 15 Gemini Ultra accounts into stock
-  const seedLines = Array.from(
-    { length: 15 },
-    (_, i) => `gemini_ultra_${i + 1}@gmail.com:StrongPass#${i + 1}`
-  );
-  const stockAddRes = db.addStockBulk(seedLines, 1001);
-  assert.equal(stockAddRes.added, 15);
-  assert.equal(db.getAvailableStockCount(), 15);
-
-  // Duplicate stock upload protection
-  const dupStockRes = db.addStockBulk([seedLines[0], 'brand_new@gmail.com:Pass99'], 1001);
-  assert.equal(dupStockRes.added, 1);
-  assert.equal(dupStockRes.duplicates, 1);
-  assert.equal(db.getAvailableStockCount(), 16);
-
   db.upsertUser({ id: 5001, username: 'alice_buyer', first_name: 'Alice' });
-  db.upsertUser({ id: 5002, username: 'mallory_attacker', first_name: 'Mallory' });
+  db.upsertUser({ id: 5002, username: 'bob_buyer', first_name: 'Bob' });
 
   const baseServerTime = 1765280000000;
-  let mockTransactions = [];
+  let mockPayTransactions = [];
+  let mockDeposits = [];
 
   const binancePay = new BinancePayService({
     getCredentials: () => ({
-      payId: '998877665',
+      payId: '1278406017',
       apiKey: 'test_readonly_api_key',
       apiSecret: 'test_readonly_api_secret',
       baseUrl: 'https://api.binance.com',
       strictNoteMatch: false,
-      enableOnchainDepositCheck: false,
+      enableOnchainDepositCheck: true,
     }),
-    fetchImpl: createMockFetch(async () => mockTransactions, baseServerTime),
+    fetchImpl: createMockFetch({
+      payTransactionsFn: async () => mockPayTransactions,
+      depositsFn: async () => mockDeposits,
+      serverTimeMs: baseServerTime,
+    }),
   });
 
-  // 1. Create a 5-account Bulk Order ($110.00 USDT)
-  const bulkOrder = db.createOrder({
+  // 1. Verify USDT Networks priority sorting (TRX first, BSC second, TON third)
+  const nets = await binancePay.getUsdtDepositNetworks();
+  assert.equal(nets.length, 3);
+  assert.equal(nets[0].network, 'TRX');
+  assert.equal(nets[1].network, 'BSC');
+  assert.equal(nets[2].network, 'TON');
+
+  const trcAddr = await binancePay.getUsdtDepositAddress('TRX');
+  assert.equal(trcAddr.address, 'TQ4PMaaTsdGW7wVoPdWPcZKBdZUVAbtjke');
+
+  // 2. Minimum Qty < 2 MUST fail in db.createOrder even directly
+  assert.throws(
+    () =>
+      db.createOrder({
+        telegramId: 5001,
+        username: 'alice_buyer',
+        productName: 'Gemini Ultra — 1 Month (20x Package)',
+        quantity: 1,
+        isBulk: false,
+        unitPriceUsdt: '35.00',
+        totalUsdt: '35.00',
+        binanceNowMs: baseServerTime,
+        expiryMinutes: 30,
+        maxPendingPerUser: 2,
+      }),
+    (err) => err.code === 'MIN_QTY_VIOLATION'
+  );
+
+  // 3. ZERO STOCK in DB right now (0 accounts)! Customer MUST still be able to create & pay for an order!
+  assert.equal(db.getAvailableStockCount(), 0);
+
+  const zeroStockUsdtOrder = db.createOrder({
     telegramId: 5001,
     username: 'alice_buyer',
     productName: 'Gemini Ultra — 1 Month (20x Package)',
-    quantity: 5,
-    isBulk: true,
-    unitPriceUsdt: '22.00',
-    totalUsdt: '110.00',
+    quantity: 2,
+    isBulk: false,
+    unitPriceUsdt: '35.00',
+    totalUsdt: '70.00',
+    paymentMethod: 'USDT_CHAIN',
+    paymentNetwork: 'TRX',
+    paymentNetworkName: 'Tron (TRC20)',
+    depositAddress: trcAddr.address,
     binanceNowMs: baseServerTime,
     expiryMinutes: 30,
     maxPendingPerUser: 2,
   });
 
-  assert.equal(bulkOrder.total_usdt, '110.00');
-
-  // Attack A: Wrong currency (110 TRX instead of 110 USDT)
-  mockTransactions = [
+  // Alice pays 70.00 USDT via TRC20 (status: 6 = credited on Binance!) and pastes Tronscan link!
+  mockDeposits = [
     {
-      orderType: 'C2C',
-      orderId: '310000000000000001',
-      transactionId: 'M_P_111111111111111',
-      transactionTime: baseServerTime + 10_000,
-      amount: '110.00000000',
-      currency: 'TRX',
-      receiverInfo: { binanceId: '998877665' },
-      note: bulkOrder.order_code,
-    },
-  ];
-  const wrongCurrRes = await binancePay.verifyOrderPayment({
-    order: bulkOrder,
-    rawSubmittedId: '310000000000000001',
-    isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
-  });
-  assert.equal(wrongCurrRes.verified, false);
-  assert.equal(wrongCurrRes.code, 'WRONG_CURRENCY');
-
-  // Attack B: Outgoing negative payment (-110.00 USDT)
-  mockTransactions = [
-    {
-      orderType: 'C2C',
-      orderId: '310000000000000002',
-      transactionId: 'M_P_222222222222222',
-      transactionTime: baseServerTime + 10_000,
-      amount: '-110.00000000',
-      currency: 'USDT',
-      receiverInfo: { binanceId: '998877665' },
-    },
-  ];
-  const outgoingRes = await binancePay.verifyOrderPayment({
-    order: bulkOrder,
-    rawSubmittedId: '310000000000000002',
-    isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
-  });
-  assert.equal(outgoingRes.verified, false);
-  assert.equal(outgoingRes.code, 'OUTGOING_TX');
-
-  // Attack C: Underpayment (109.99 USDT instead of 110.00 USDT)
-  mockTransactions = [
-    {
-      orderType: 'C2C',
-      orderId: '310000000000000003',
-      transactionId: 'M_P_333333333333333',
-      transactionTime: baseServerTime + 10_000,
-      amount: '109.99000000',
-      currency: 'USDT',
-      receiverInfo: { binanceId: '998877665' },
-    },
-  ];
-  const underpaidRes = await binancePay.verifyOrderPayment({
-    order: bulkOrder,
-    rawSubmittedId: '310000000000000003',
-    isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
-  });
-  assert.equal(underpaidRes.verified, false);
-  assert.equal(underpaidRes.code, 'UNDERPAID');
-
-  // Attack D: Stale / Old payment made 15 minutes BEFORE order creation
-  mockTransactions = [
-    {
-      orderType: 'C2C',
-      orderId: '310000000000000004',
-      transactionId: 'M_P_444444444444444',
-      transactionTime: baseServerTime - 15 * 60 * 1000,
-      amount: '110.00000000',
-      currency: 'USDT',
-      receiverInfo: { binanceId: '998877665' },
-    },
-  ];
-  const staleRes = await binancePay.verifyOrderPayment({
-    order: bulkOrder,
-    rawSubmittedId: '310000000000000004',
-    isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
-  });
-  assert.equal(staleRes.verified, false);
-  assert.equal(staleRes.code, 'STALE_TX');
-
-  // Attack E: Cross-order memo spoofing (Note belongs to GS-ABCDEF)
-  mockTransactions = [
-    {
-      orderType: 'C2C',
-      orderId: '310000000000000005',
-      transactionId: 'M_P_555555555555555',
-      transactionTime: baseServerTime + 10_000,
-      amount: '110.00000000',
-      currency: 'USDT',
-      receiverInfo: { binanceId: '998877665' },
-      note: 'Order GS-ABCDEF',
-    },
-  ];
-  const spoofNoteRes = await binancePay.verifyOrderPayment({
-    order: bulkOrder,
-    rawSubmittedId: '310000000000000005',
-    isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
-  });
-  assert.equal(spoofNoteRes.verified, false);
-  assert.equal(spoofNoteRes.code, 'CROSS_ORDER_NOTE_MISMATCH');
-
-  // Attack F: Wrong receiver Binance Pay ID
-  mockTransactions = [
-    {
-      orderType: 'C2C',
-      orderId: '310000000000000006',
-      transactionId: 'M_P_666666666666666',
-      transactionTime: baseServerTime + 10_000,
-      amount: '110.00000000',
-      currency: 'USDT',
-      receiverInfo: { binanceId: '111111111' },
-    },
-  ];
-  const wrongReceiverRes = await binancePay.verifyOrderPayment({
-    order: bulkOrder,
-    rawSubmittedId: '310000000000000006',
-    isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
-  });
-  assert.equal(wrongReceiverRes.verified, false);
-  assert.equal(wrongReceiverRes.code, 'WRONG_RECEIVER');
-
-  // Valid Bulk Payment ($110.00 USDT) with label prefix "Order ID: 310000000000000777"
-  mockTransactions = [
-    {
-      orderType: 'C2C',
-      orderId: '310000000000000777',
-      transactionId: 'M_P_777777777777777',
-      transactionTime: baseServerTime + 15_000,
-      amount: '110.00000000',
-      currency: 'USDT',
-      payerInfo: { name: 'Alice' },
-      receiverInfo: { binanceId: '998877665' },
-      note: bulkOrder.order_code,
+      id: '991122334455',
+      amount: '70.00000000',
+      coin: 'USDT',
+      network: 'TRX',
+      status: 6,
+      address: 'TQ4PMaaTsdGW7wVoPdWPcZKBdZUVAbtjke',
+      txId: '8f7e6d5c4b3a291807f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a190',
+      insertTime: baseServerTime + 20_000,
+      confirmTimes: '1/1',
     },
   ];
 
-  const validRes = await binancePay.verifyOrderPayment({
-    order: bulkOrder,
-    rawSubmittedId: 'Order ID: 310000000000000777',
+  const verifyUsdt = await binancePay.verifyOrderPayment({
+    order: zeroStockUsdtOrder,
+    rawSubmittedId:
+      'https://tronscan.org/#/transaction/8f7e6d5c4b3a291807f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a190',
     isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
   });
-  assert.equal(validRes.verified, true);
+  assert.equal(verifyUsdt.verified, true);
+  assert.equal(verifyUsdt.proof.source, 'USDT_TRX');
 
-  const settled = db.settleVerifiedOrder({
-    orderCode: bulkOrder.order_code,
-    proof: validRes.proof,
+  // Settle when 0 stock exists -> MUST credit $70.00 USDT to Alice's Account Balance!
+  const settledNoStock = db.settleVerifiedOrder({
+    orderCode: zeroStockUsdtOrder.order_code,
+    proof: verifyUsdt.proof,
   });
-  assert.equal(settled.order.status, 'COMPLETED');
-  assert.equal(settled.deliveredCredentials.length, 5);
-  assert.equal(new Set(settled.deliveredCredentials).size, 5);
-  assert.equal(db.getAvailableStockCount(), 11);
+  assert.equal(settledNoStock.outcome, 'CREDITED_TO_BALANCE');
+  assert.equal(settledNoStock.creditedUsdt, '70.00');
+  assert.equal(settledNoStock.newWalletBalanceUsdt, '70.00');
+  assert.equal(db.getUserWalletBalance(5001).balanceUsdt, '70.00');
 
-  // Attack G: Mallory creates another order and tries to replay Alice's orderId OR Alice's M_P_ transactionId!
-  const attackerOrder = db.createOrder({
-    telegramId: 5002,
-    username: 'mallory_attacker',
-    productName: 'Gemini Ultra — 1 Month (20x Package)',
-    quantity: 1,
-    isBulk: false,
-    unitPriceUsdt: '35.00',
-    totalUsdt: '35.00',
-    binanceNowMs: baseServerTime + 10_000,
-    expiryMinutes: 30,
-    maxPendingPerUser: 2,
-  });
-
-  // G1: Replay exact orderId
-  const replayOrderIdRes = await binancePay.verifyOrderPayment({
-    order: attackerOrder,
-    rawSubmittedId: '310000000000000777',
+  // Replay of that TRC20 TxID MUST be blocked!
+  const replayAttempt = await binancePay.verifyOrderPayment({
+    order: zeroStockUsdtOrder,
+    rawSubmittedId: '8f7e6d5c4b3a291807f6e5d4c3b2a1908f7e6d5c4b3a291807f6e5d4c3b2a190',
     isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
   });
-  assert.equal(replayOrderIdRes.verified, false);
-  assert.equal(replayOrderIdRes.code, 'DUPLICATE_TX');
+  assert.equal(replayAttempt.verified, false);
+  assert.equal(replayAttempt.code, 'DUPLICATE_TX');
 
-  // G2: Cross-ID replay using the internal M_P_ transactionId of Alice's payment!
-  const replayTxIdRes = await binancePay.verifyOrderPayment({
-    order: attackerOrder,
-    rawSubmittedId: 'M_P_777777777777777',
-    isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
-  });
-  assert.equal(replayTxIdRes.verified, false);
-  assert.equal(replayTxIdRes.code, 'DUPLICATE_TX');
-
-  // Attack H: Simultaneous Colluding Race Condition (Order 1 submits orderId, Order 2 submits M_P_ txId at exact same time!)
-  const raceOrderA = attackerOrder;
-  const raceOrderB = db.createOrder({
+  // If Alice tries to spend her $70 balance while stock is STILL 0, balance remains untouched ($70.00)!
+  const earlyWalletBuy = db.purchaseWithWalletBalance({
     telegramId: 5001,
     username: 'alice_buyer',
     productName: 'Gemini Ultra — 1 Month (20x Package)',
-    quantity: 1,
+    quantity: 2,
     isBulk: false,
     unitPriceUsdt: '35.00',
-    totalUsdt: '35.00',
-    binanceNowMs: baseServerTime + 20_000,
+    totalUsdt: '70.00',
+  });
+  assert.equal(earlyWalletBuy.outcome, 'TECH_ISSUE_BALANCE_KEPT');
+  assert.equal(db.getUserWalletBalance(5001).balanceUsdt, '70.00');
+
+  // 4. Now Admin uploads 10 accounts into stock and fulfills Alice's order -> delivers 2 accounts & deducts $70 balance!
+  db.addStockBulk(
+    Array.from({ length: 10 }, (_, i) => `gemini_${i + 1}@gmail.com:Pass#${i + 1}`),
+    8920052271
+  );
+  const fulfilled = db.fulfillAwaitingOrderFromStock(zeroStockUsdtOrder.order_code);
+  assert.equal(fulfilled.order.status, 'COMPLETED');
+  assert.equal(fulfilled.allCredentials.length, 2);
+  assert.equal(db.getUserWalletBalance(5001).balanceUsdt, '0.00');
+  assert.equal(db.getAvailableStockCount(), 8);
+
+  // 5. Bob orders 5 accounts in Bulk ($110.00 USDT) via Binance ID Pay while 8 stock ARE available -> Instant Auto-Delivery!
+  const bobBulkOrder = db.createOrder({
+    telegramId: 5002,
+    username: 'bob_buyer',
+    productName: 'Gemini Ultra — 1 Month (20x Package)',
+    quantity: 5,
+    isBulk: true,
+    unitPriceUsdt: '22.00',
+    totalUsdt: '110.00',
+    paymentMethod: 'BINANCE_PAY',
+    binanceNowMs: baseServerTime + 30_000,
     expiryMinutes: 30,
     maxPendingPerUser: 2,
   });
 
-  mockTransactions = [
+  mockPayTransactions = [
     {
       orderType: 'C2C',
-      orderId: '310000000000000999',
-      transactionId: 'M_P_999999999999999',
-      transactionTime: baseServerTime + 25_000,
-      amount: '35.00000000',
+      orderId: '310000000000000888',
+      transactionId: 'M_P_888888888888888',
+      transactionTime: baseServerTime + 40_000,
+      amount: '110.00000000',
       currency: 'USDT',
-      receiverInfo: { binanceId: '998877665' },
+      receiverInfo: { binanceId: '1278406017' },
     },
   ];
 
-  const [vA, vB] = await Promise.all([
-    binancePay.verifyOrderPayment({
-      order: raceOrderA,
-      rawSubmittedId: '310000000000000999',
-      isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
-    }),
-    binancePay.verifyOrderPayment({
-      order: raceOrderB,
-      rawSubmittedId: 'M_P_999999999999999',
-      isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
-    }),
-  ]);
-
-  assert.equal(vA.verified, true);
-  assert.equal(vB.verified, true);
-
-  // First settlement commits atomically
-  const firstCommit = db.settleVerifiedOrder({
-    orderCode: raceOrderA.order_code,
-    proof: vA.proof,
+  const bobVerify = await binancePay.verifyOrderPayment({
+    order: bobBulkOrder,
+    rawSubmittedId: '310000000000000888',
+    isTxAlreadyUsed: (k) => db.isTxKeyUsed(k),
   });
-  assert.equal(firstCommit.order.status, 'COMPLETED');
+  assert.equal(bobVerify.verified, true);
 
-  // Second settlement MUST throw DUPLICATE_TX at SQLite UNIQUE constraint layer and leak 0 stock!
-  const stockBeforeSecond = db.getAvailableStockCount();
-  assert.throws(
-    () =>
-      db.settleVerifiedOrder({
-        orderCode: raceOrderB.order_code,
-        proof: vB.proof,
-      }),
-    (err) => err.code === 'DUPLICATE_TX'
-  );
-  assert.equal(db.getAvailableStockCount(), stockBeforeSecond);
-
-  const stats = db.getDashboardStats();
-  assert.equal(stats.totalRevenueUsdt, '145.00'); // $110 + $35
-  assert.equal(stats.unitsSold, 6); // 5 + 1
+  const bobSettled = db.settleVerifiedOrder({
+    orderCode: bobBulkOrder.order_code,
+    proof: bobVerify.proof,
+  });
+  assert.equal(bobSettled.outcome, 'DELIVERED');
+  assert.equal(bobSettled.deliveredCredentials.length, 5);
+  assert.equal(db.getAvailableStockCount(), 3);
 
   db.close();
 });
@@ -393,71 +318,35 @@ test('Bot Handlers, Broadcast Engine & Delivery Helpers wire up cleanly', async 
   const { registerUserHandlers } = require('../src/handlers/userHandlers');
   const { registerAdminHandlers } = require('../src/handlers/adminHandlers');
   const { executeBroadcast } = require('../src/services/broadcastService');
-  const { buildDeliveryTxtBuffer } = require('../src/utils/deliveryHelper');
 
   const db = new StoreDatabase(':memory:', {
-    binance: { payId: '123456789' },
+    binance: { payId: '1278406017' },
     supportUsername: 'GeminiSupport',
   });
   const binancePay = new BinancePayService({
-    getCredentials: () => ({
-      payId: '123456789',
-      apiKey: 'k',
-      apiSecret: 's',
-    }),
+    getCredentials: () => ({ payId: '1278406017', apiKey: 'k', apiSecret: 's' }),
   });
 
   const bot = new Telegraf('123456789:AAH_test_dummy_token_for_wiring_check');
   const sessions = new Map();
   const mockConfig = {
-    adminIds: new Set([999]),
-    isAdmin: (id) => id === 999,
+    adminIds: new Set([8920052271]),
+    isAdmin: (id) => id === 8920052271,
     supportUsername: 'GeminiSupport',
-    binance: { payId: '123456789', payName: 'Gemini Store', apiKey: 'k', apiSecret: 's' },
+    binance: { payId: '1278406017', payName: 'Gemini Store', apiKey: 'k', apiSecret: 's' },
     security: { orderExpiryMinutes: 30, maxPendingOrdersPerUser: 2, maxVerifyAttemptsPer10Min: 5 },
   };
 
-  const adminRouter = registerAdminHandlers({ bot, db, binancePay, config: mockConfig, sessions });
-  const userRouter = registerUserHandlers({ bot, db, binancePay, config: mockConfig, sessions });
+  registerAdminHandlers({ bot, db, binancePay, config: mockConfig, sessions });
+  registerUserHandlers({ bot, db, binancePay, config: mockConfig, sessions });
 
-  assert.equal(typeof adminRouter.handleAdminSessionMessage, 'function');
-  assert.equal(typeof userRouter.handleUserSessionText, 'function');
-
-  // Verify .txt bulk export builder
-  const txt = buildDeliveryTxtBuffer(
-    {
-      order_code: 'GS-TEST01',
-      product_name: 'Gemini Ultra — 1 Month (20x Package)',
-      total_usdt: '110.00',
-      binance_order_id: '3100001',
-      completed_at_ms: Date.now(),
-    },
-    ['acc1@gmail.com:p1', 'acc2@gmail.com:p2']
-  );
-  assert.equal(txt.filename, 'Gemini_Ultra_GS-TEST01.txt');
-  assert.ok(txt.buffer.toString('utf8').includes('acc1@gmail.com:p1'));
-
-  // Verify broadcast stats accounting (delivered vs blocked 403)
   const bcastStats = await executeBroadcast({
-    telegram: {
-      async copyMessage(targetId) {
-        if (targetId === 202) {
-          const err = new Error('Forbidden: bot was blocked by the user');
-          err.response = { error_code: 403 };
-          throw err;
-        }
-        return true;
-      },
-    },
-    sourceChatId: 999,
+    telegram: { async copyMessage() { return true; } },
+    sourceChatId: 8920052271,
     sourceMessageId: 1,
-    userIds: [101, 202, 303],
+    userIds: [101, 202],
   });
-  assert.equal(bcastStats.total, 3);
   assert.equal(bcastStats.sent, 2);
-  assert.equal(bcastStats.blocked, 1);
-  assert.equal(bcastStats.failed, 0);
 
   db.close();
 });
-

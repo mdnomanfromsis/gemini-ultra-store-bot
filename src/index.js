@@ -111,9 +111,9 @@ function createBotApp() {
 
     const session = sessions.get(userId);
     if (!session) {
-      // Smart auto-detect if user pastes a Binance Order ID directly while having 1 pending order
+      // Smart auto-detect if user pastes a Binance Order ID or USDT TxHash / Explorer URL while having 1 pending order
       const text = (ctx.message.text || '').trim();
-      if (/^(?:M_P_)?[A-Za-z0-9_\-]{12,40}$/.test(text)) {
+      if (text.length >= 10 && text.length <= 220 && !text.startsWith('/')) {
         const pending = db.getUserPendingOrders(userId);
         if (pending.length === 1) {
           sessions.set(userId, {
@@ -161,7 +161,6 @@ function startHttpServer({ port, bot, db, binancePay, botUsername, webhookSecret
         service: 'gemini-ultra-store-bot',
         bot: `@${botUsername}`,
         mode: useWebhook ? 'webhook' : 'polling',
-        availableStock: db.getAvailableStockCount(),
         binanceClockOffsetMs: binancePay.timeOffsetMs,
         uptimeSec: Math.round(process.uptime()),
       });
@@ -230,8 +229,9 @@ function startHttpServer({ port, bot, db, binancePay, botUsername, webhookSecret
 async function main() {
   const { bot, db, binancePay, cleanupTimer } = createBotApp();
 
-  console.log('🔄 Syncing server clock with Binance API...');
+  console.log('🔄 Syncing server clock & pre-warming Binance USDT networks...');
   await binancePay.syncServerTime(true);
+  binancePay.prewarmUsdtNetworks().catch(() => {});
 
   await bot.telegram.setMyCommands([
     { command: 'start', description: '💎 Open Gemini Ultra Store' },

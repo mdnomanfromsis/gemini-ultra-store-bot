@@ -49,18 +49,18 @@ function formatE8ToUsdt(valueE8, minDecimals = 2) {
 
 /**
  * Calculates tiered pricing for Gemini Ultra 1-Month (20x) package.
- * Default: 1-4 accounts = $35 USDT/acc, 5-20 accounts = $22 USDT/acc.
+ * Enforces minimum 2 accounts: 2-4 accounts = $35 USDT/acc, 5-20 accounts = $22 USDT/acc.
  */
 function calculateTierPricing(quantity, settings = {}) {
   const qty = Number(quantity);
-  const minQty = Number(settings.min_order_qty ?? 1);
-  const maxQty = Number(settings.max_order_qty ?? 20);
+  const minQty = Math.max(2, Number(settings.min_order_qty ?? 2));
+  const maxQty = Math.max(minQty, Number(settings.max_order_qty ?? 20));
   const bulkMinQty = Number(settings.bulk_min_qty ?? 5);
   const singlePriceStr = String(settings.single_price_usdt ?? '35.00');
   const bulkPriceStr = String(settings.bulk_price_usdt ?? '22.00');
 
   if (!Number.isInteger(qty) || qty < minQty || qty > maxQty) {
-    throw new Error(`Quantity must be a whole number between ${minQty} and ${maxQty}.`);
+    throw new Error(`Minimum order is ${minQty} accounts (allowed range: ${minQty}–${maxQty}).`);
   }
 
   const singleE8 = parseUsdtToE8(singlePriceStr);
