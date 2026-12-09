@@ -10,6 +10,13 @@ function cleanSupportUsername(raw) {
   return s;
 }
 
+function copyTextButton(label, valueToCopy) {
+  return {
+    text: String(label),
+    copy_text: { text: String(valueToCopy).slice(0, 256) },
+  };
+}
+
 function getSupportInlineButton(rawSupportUsername, label = '💬 Customer Support') {
   const clean = cleanSupportUsername(rawSupportUsername);
   if (clean && /^[A-Za-z0-9_]{4,32}$/.test(clean)) {
@@ -91,8 +98,17 @@ async function sendDeliveredAccountsToChat({
     `━━━━━━━━━━━━━━━━━━━━━━\n` +
     `💡 <i>You can always access or download your accounts later from <b>📦 My Orders</b>.</i>`;
 
+  const joinedCreds = credentials.join('\n');
+  const topActionRow =
+    joinedCreds.length > 0 && joinedCreds.length <= 256
+      ? [
+          copyTextButton('📋 Copy Credentials', joinedCreds),
+          Markup.button.callback('📄 Download .txt', `order:txt:${order.order_code}`),
+        ]
+      : [Markup.button.callback('📄 Download .txt File', `order:txt:${order.order_code}`)];
+
   const keyboard = Markup.inlineKeyboard([
-    [Markup.button.callback('📄 Download .txt File', `order:txt:${order.order_code}`)],
+    topActionRow,
     [
       Markup.button.callback('🛒 Buy More', 'menu:buy'),
       getSupportInlineButton(supportUsername, '💬 Support'),
@@ -129,6 +145,7 @@ async function notifyAllAdmins(telegram, adminIds, htmlText, extra = {}) {
 
 module.exports = {
   cleanSupportUsername,
+  copyTextButton,
   getSupportInlineButton,
   buildMainReplyKeyboard,
   buildDeliveryTxtBuffer,

@@ -7,6 +7,7 @@ const {
 } = require('../utils/formatters');
 const {
   cleanSupportUsername,
+  copyTextButton,
   getSupportInlineButton,
   buildMainReplyKeyboard,
   buildDeliveryTxtBuffer,
@@ -362,7 +363,37 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
       `${stepsSection}`;
 
+    const copyRows = [];
+    if (order.payment_method === 'USDT_CHAIN') {
+      if (order.deposit_address) {
+        copyRows.push([
+          copyTextButton(
+            `📋 Copy ${order.payment_network || 'USDT'} Deposit Address`,
+            order.deposit_address
+          ),
+        ]);
+      }
+      const secondCopyRow = [
+        copyTextButton(`📋 Copy Amount (${order.total_usdt})`, order.total_usdt),
+      ];
+      if (order.deposit_tag) {
+        secondCopyRow.push(copyTextButton('📋 Copy Memo / Tag', order.deposit_tag));
+      }
+      copyRows.push(secondCopyRow);
+    } else {
+      if (s.binance_pay_id) {
+        copyRows.push([
+          copyTextButton(`📋 Copy Binance Pay ID (${s.binance_pay_id})`, s.binance_pay_id),
+        ]);
+      }
+      copyRows.push([
+        copyTextButton(`📋 Copy Amount (${order.total_usdt})`, order.total_usdt),
+        copyTextButton(`📋 Copy Note (${order.order_code})`, order.order_code),
+      ]);
+    }
+
     const keyboard = Markup.inlineKeyboard([
+      ...copyRows,
       [
         Markup.button.callback(
           verifyButtonLabel,

@@ -314,10 +314,17 @@ test('All-Network USDT Deposit Addresses, Verification & Zero-Stock Wallet Balan
 });
 
 test('Bot Handlers, Broadcast Engine & Delivery Helpers wire up cleanly', async () => {
-  const { Telegraf } = require('telegraf');
+  const { Telegraf, Markup } = require('telegraf');
   const { registerUserHandlers } = require('../src/handlers/userHandlers');
   const { registerAdminHandlers } = require('../src/handlers/adminHandlers');
   const { executeBroadcast } = require('../src/services/broadcastService');
+  const { copyTextButton } = require('../src/utils/deliveryHelper');
+
+  const kb = Markup.inlineKeyboard([[copyTextButton('📋 Copy ID', '1278406017')]]);
+  assert.deepEqual(kb.reply_markup.inline_keyboard[0][0], {
+    text: '📋 Copy ID',
+    copy_text: { text: '1278406017' },
+  });
 
   const db = new StoreDatabase(':memory:', {
     binance: { payId: '1278406017' },
