@@ -201,7 +201,7 @@ class StoreDatabase {
       bulk_price_usdt: '22.00',
       bulk_min_qty: '5',
       min_order_qty: '2',
-      max_order_qty: '20',
+      max_order_qty: '100000',
       binance_pay_id: this.defaultConfig?.binance?.payId || '',
       binance_pay_name: this.defaultConfig?.binance?.payName || 'Gemini Ultra Store',
       support_username: this.defaultConfig?.supportUsername || '',
@@ -229,7 +229,12 @@ class StoreDatabase {
       this.setSetting('schema_v2_migrated', 'true');
     }
 
-    // Upgrade product description to include full Gemini Ultra 20x + 30 TB + 13 official features
+    // Remove the old 20-account cap: bulk tier is now "5+ (Unlimited)"
+    if (this.getSetting('schema_v4_unlimited_migrated', '') !== 'true') {
+      this.setSetting('max_order_qty', '100000');
+      this.setSetting('schema_v4_unlimited_migrated', 'true');
+    }
+
     if (this.getSetting('schema_v3_features_migrated', '') !== 'true') {
       this.setSetting('product_description', richProductDescription);
       this.setSetting('schema_v3_features_migrated', 'true');

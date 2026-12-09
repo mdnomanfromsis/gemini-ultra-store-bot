@@ -4,6 +4,10 @@ const {
   calculateTierPricing,
   formatRemainingTime,
   formatTimestampUtc,
+  formatQtyUpper,
+  formatQtyRange,
+  isUnlimitedQty,
+  UNLIMITED_QTY,
 } = require('../utils/formatters');
 const {
   cleanSupportUsername,
@@ -39,7 +43,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     const s = db.getAllSettings();
     const minQty = Math.max(2, Number(s.min_order_qty || 2));
     const bulkMinQty = Math.max(minQty + 1, Number(s.bulk_min_qty || 5));
-    const maxQty = Math.max(bulkMinQty, Number(s.max_order_qty || 20));
+    const maxQty = Math.max(bulkMinQty, Number(s.max_order_qty || UNLIMITED_QTY));
     return {
       product_name: s.product_name || 'Gemini Ultra — 1 Month (20x Package)',
       product_description: s.product_description || '',
@@ -55,40 +59,53 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     };
   }
 
+  /** Neat & clean quote-box price range block used across Home, Quantity & Pricing screens. */
+  function buildPriceRangeBlock(s) {
+    const stdMax = Math.max(s.min_order_qty, s.bulk_min_qty - 1);
+    const upperLabel = isUnlimitedQty(s.max_order_qty)
+      ? 'Unlimited'
+      : `${s.max_order_qty} Accounts`;
+    return (
+      `<blockquote>` +
+      `📌 <b>Minimum Select:</b> ${s.min_order_qty} Accounts\n` +
+      `💵 <b>${s.min_order_qty} – ${stdMax} Accounts:</b> $${escapeHtml(s.single_price_usdt)} USDT / acc\n` +
+      `🔥 <b>${s.bulk_min_qty} – ${upperLabel}:</b> $${escapeHtml(s.bulk_price_usdt)} USDT / acc` +
+      `</blockquote>`
+    );
+  }
+
   function renderHomePayload(userId) {
     const s = getStoreViewSettings();
     const wallet = db.getUserWalletBalance(userId);
-    const singleTierMax = Math.max(s.min_order_qty, s.bulk_min_qty - 1);
-    const singleTierLabel =
-      singleTierMax === s.min_order_qty
-        ? `${s.min_order_qty} Accounts`
-        : `${s.min_order_qty} – ${singleTierMax} Accounts`;
 
     const walletBanner =
       wallet.balanceE8 > 0n
-        ? `👛 <b>Your Account Balance:</b> <b>$${escapeHtml(wallet.balanceUsdt)} USDT</b>\n`
+        ? `<blockquote>👛 <b>Account Balance:</b> <b>$${escapeHtml(wallet.balanceUsdt)} USDT</b></blockquote>\n`
         : '';
 
     const statusBanner = !s.store_active
-      ? `\n⚠️ <b>Notice:</b> Store checkout is temporarily paused for maintenance.\n`
+      ? `\n<blockquote>⚠️ <b>Notice:</b> Store checkout is temporarily paused.</blockquote>\n`
       : '';
 
     const html =
       `💎 <b>GEMINI ULTRA OFFICIAL STORE</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `📦 <b>Package:</b> ${escapeHtml(s.product_name)}\n` +
-      `${escapeHtml(s.product_description)}\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `✨ <b>${escapeHtml(s.product_name)}</b>\n` +
+      `──────────────────────\n` +
+      `✅ <b>YOUR PLAN</b>\n` +
+      `<blockquote>«20x higher usage limits than Pro plan\n` +
+      `30 TB Google Storage &amp; early innovations\n` +
+      `Google Flow &amp; Google Flow Music\n` +
+      `Google Search (Gemini 4 Carbon, Nano Banana 3)\n` +
+      `Gemini in Gmail, Docs, Vids &amp; Android Studio\n` +
+      `Gemini Notebook &amp; Google Antigravity (Opus 5.5)\n` +
+      `Google AI Studio &amp; Project Genie (Genie 3)\n` +
+      `Developer Program Premium &amp; Colab (1,000 CU/mo)\n` +
+      `YouTube Premium • Family &amp; Home Premium»</blockquote>\n\n` +
+      `💰 <b>PRICING &amp; ORDER RULES</b>\n` +
+      `${buildPriceRangeBlock(s)}\n` +
       `${walletBanner}` +
-      `⚡ <b>Delivery:</b> Instant Automated (24/7)\n` +
-      `💳 <b>Payment:</b> Binance ID Pay &amp; USDT (All Networks)\n` +
-      `🔢 <b>Minimum Order:</b> ${s.min_order_qty} Accounts\n\n` +
-      `💰 <b>Pricing Tiers:</b>\n` +
-      `• <b>${singleTierLabel}:</b> <b>$${escapeHtml(s.single_price_usdt)} USDT</b> / acc\n` +
-      `• 🔥 <b>Bulk (${s.bulk_min_qty} – ${s.max_order_qty} Accounts):</b> <b>$${escapeHtml(s.bulk_price_usdt)} USDT</b> / acc\n` +
-      `${statusBanner}` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `👇 <b>Select an option below:</b>`;
+      `<blockquote>⚡ <i>Instant 24/7 Auto-Delivery • Binance Pay &amp; USDT (All Networks)</i></blockquote>` +
+      `${statusBanner}`;
 
     const inlineRows = [
       [Markup.button.callback('🛒 Buy Gemini Ultra (20x)', 'menu:buy')],
@@ -116,7 +133,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       return {
         html:
           `🔧 <b>Store Temporarily Paused</b>\n\n` +
-          `Checkout is currently paused for maintenance. Please check back shortly or contact Support!`,
+          `<blockquote>Checkout is currently paused for maintenance. Please check back shortly or contact Support.</blockquote>`,
         keyboard: Markup.inlineKeyboard([
           [getSupportInlineButton(s.support_username, '💬 Contact Support')],
           [Markup.button.callback('🏠 Back to Home', 'menu:home')],
@@ -124,64 +141,29 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       };
     }
 
-    const stdMax = Math.max(s.min_order_qty, s.bulk_min_qty - 1);
+    const rangeHint = isUnlimitedQty(s.max_order_qty)
+      ? `Min ${s.min_order_qty} – Unlimited`
+      : `${s.min_order_qty}–${s.max_order_qty}`;
 
     const html =
-      `🛒 <b>SELECT QUANTITY (MIN ${s.min_order_qty} ACCOUNTS)</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `📦 <b>${escapeHtml(s.product_name)}</b>\n\n` +
-      `💵 <b>Standard (${s.min_order_qty}–${stdMax} Accounts):</b> $${escapeHtml(s.single_price_usdt)} USDT / acc\n` +
-      `🔥 <b>Bulk Deal (${s.bulk_min_qty}–${s.max_order_qty} Accounts):</b> <b>$${escapeHtml(s.bulk_price_usdt)} USDT / acc</b>\n` +
-      `💳 <b>Pay With:</b> Binance ID Pay OR USDT Deposit (All Networks)\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `👇 Select your quantity (${s.min_order_qty}–${s.max_order_qty}) below:`;
+      `✨ <b>${escapeHtml(s.product_name)}</b>\n\n` +
+      `${buildPriceRangeBlock(s)}\n\n` +
+      `Choose quantity (${rangeHint}):`;
+
+    // Clean 4-column number grid matching screenshot (1 removed, starts strictly from 2)
+    const quickQtys = [2, 3, 4, 5, 10, 15, 20, 25].filter(
+      (q) => q >= s.min_order_qty && q <= s.max_order_qty
+    );
 
     const rows = [];
-
-    // Standard quantity buttons (strictly >= min_order_qty, i.e. 2, 3, 4)
-    const stdQtys = [];
-    for (let q = s.min_order_qty; q < s.bulk_min_qty && q <= s.max_order_qty && stdQtys.length < 3; q++) {
-      stdQtys.push(q);
-    }
-    if (stdQtys.length > 0) {
+    for (let i = 0; i < quickQtys.length; i += 4) {
       rows.push(
-        stdQtys.map((q) => {
-          const tier = calculateTierPricing(q, s);
-          return Markup.button.callback(`${q} Accs • $${tier.totalFormatted}`, `buy:preview:${q}`);
-        })
+        quickQtys.slice(i, i + 4).map((q) => Markup.button.callback(String(q), `buy:preview:${q}`))
       );
     }
 
-    // Bulk buttons (e.g. 5, 10, 15, 20)
-    const bulkCandidates = [
-      ...new Set([
-        s.bulk_min_qty,
-        Math.min(10, s.max_order_qty),
-        Math.min(15, s.max_order_qty),
-        s.max_order_qty,
-      ]),
-    ].filter((q) => q >= s.bulk_min_qty && q <= s.max_order_qty);
-
-    for (let i = 0; i < bulkCandidates.length; i += 2) {
-      const slice = bulkCandidates.slice(i, i + 2);
-      rows.push(
-        slice.map((q) => {
-          const tier = calculateTierPricing(q, s);
-          return Markup.button.callback(
-            `🔥 ${q} Accs • $${tier.totalFormatted}`,
-            `buy:preview:${q}`
-          );
-        })
-      );
-    }
-
-    rows.push([
-      Markup.button.callback(
-        `✏️ Custom Quantity (${s.min_order_qty}–${s.max_order_qty})`,
-        'buy:custom'
-      ),
-    ]);
-    rows.push([Markup.button.callback('🏠 Back to Store', 'menu:home')]);
+    rows.push([Markup.button.callback('✏️ Custom qty', 'buy:custom')]);
+    rows.push([Markup.button.callback('🔙 Back', 'menu:home')]);
 
     return {
       html,
@@ -189,47 +171,85 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     };
   }
 
+  /**
+   * Clean "Review your purchase" screen matching screenshots 2-4.
+   */
+  function renderReviewPurchasePayload(qty) {
+    const s = getStoreViewSettings();
+    const pricing = calculateTierPricing(qty, s);
+
+    const smartTip = pricing.showBulkUpgradeTip
+      ? `\n<blockquote>💡 <b>Bulk Savings Tip:</b> ${pricing.bulkMinQty} accounts cost only <b>$${pricing.bulkMinTotalFormatted} USDT</b> ($${pricing.bulkPriceFormatted}/acc) — cheaper than ${pricing.quantity} accounts!</blockquote>\n`
+      : '';
+
+    const html =
+      `✨ <b>${escapeHtml(s.product_name)}</b>\n` +
+      `Review your purchase\n\n` +
+      `<blockquote>` +
+      `Quantity: <b>${pricing.quantity}</b>\n` +
+      `Unit price: <b>${pricing.unitPriceFormatted} USDT</b>\n` +
+      `⏳ Duration: <b>30 days</b>\n` +
+      `Delivery: <b>Instant Account</b>` +
+      `</blockquote>\n\n` +
+      `💰 <b>Total: ${pricing.totalFormatted} USDT</b>\n` +
+      `${smartTip}\n` +
+      `<blockquote>✅ <i>Proceed to select Binance Pay or USDT Crypto after confirmation.</i></blockquote>`;
+
+    const rows = [
+      [
+        Markup.button.callback(
+          `Confirm & pay ${pricing.totalFormatted} USDT`,
+          `buy:pay:${pricing.quantity}`
+        ),
+      ],
+    ];
+
+    if (pricing.showBulkUpgradeTip) {
+      rows.push([
+        Markup.button.callback(
+          `🔥 Upgrade to ${pricing.bulkMinQty} Accounts (${pricing.bulkMinTotalFormatted} USDT)`,
+          `buy:preview:${pricing.bulkMinQty}`
+        ),
+      ]);
+    }
+
+    rows.push([
+      Markup.button.callback('Change quantity', 'menu:buy'),
+      Markup.button.callback('Back', 'menu:home'),
+    ]);
+    rows.push([Markup.button.callback('❌ Cancel', 'menu:home')]);
+
+    return { html, keyboard: Markup.inlineKeyboard(rows) };
+  }
+
   function renderPaymentMethodPayload(qty, userId) {
     const s = getStoreViewSettings();
     const pricing = calculateTierPricing(qty, s);
     const wallet = db.getUserWalletBalance(userId);
 
-    const tierTag = pricing.isBulk
-      ? `🔥 <b>Bulk Discount Applied! (-$${pricing.savingsFormatted} USDT saved)</b>`
-      : `💵 Standard Tier`;
-
-    const smartTip = pricing.showBulkUpgradeTip
-      ? `\n💡 <b>Smart Bulk Tip:</b> <b>${pricing.bulkMinQty} accounts</b> in bulk costs only <b>$${pricing.bulkMinTotalFormatted} USDT</b> ($${pricing.bulkPriceFormatted}/acc) — less than ${qty} accounts!\n`
-      : '';
-
-    const walletLine =
+    const walletQuote =
       wallet.balanceE8 > 0n
-        ? `👛 <b>Your Account Balance:</b> $${escapeHtml(wallet.balanceUsdt)} USDT\n`
+        ? `\n<blockquote>👛 <b>Your Account Balance:</b> $${escapeHtml(wallet.balanceUsdt)} USDT</blockquote>`
         : '';
 
     const html =
-      `💳 <b>CHOOSE PAYMENT METHOD</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `📦 <b>Package:</b> ${escapeHtml(s.product_name)}\n` +
-      `🔢 <b>Selected Quantity:</b> <b>${pricing.quantity} Accounts</b>\n` +
-      `🏷️ <b>Tier:</b> ${tierTag}\n` +
-      `💵 <b>Price per Account:</b> <b>$${pricing.unitPriceFormatted} USDT</b>\n` +
-      `💰 <b>Total Payable:</b> <b>$${pricing.totalFormatted} USDT</b>\n` +
-      `${walletLine}` +
-      `${smartTip}` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `👇 Select how you would like to pay:`;
+      `✨ <b>${escapeHtml(s.product_name)}</b>\n` +
+      `Quantity: <b>${pricing.quantity}</b>  •  💰 Total: <b>${pricing.totalFormatted} USDT</b>\n\n` +
+      `<blockquote>💎 <b>Choose your preferred payment method:</b></blockquote>\n` +
+      `<blockquote>🟡 <b>Binance is supported</b></blockquote>\n` +
+      `<blockquote>✅ <i>It is Auto Pay, your order is completed within a few minutes.</i></blockquote>` +
+      `${walletQuote}`;
 
     const rows = [
       [
         Markup.button.callback(
-          `🟡 Binance ID Pay ($${pricing.totalFormatted} USDT)`,
+          `🟡 Pay via Binance Pay`,
           `buy:pay_binance:${pricing.quantity}`
         ),
       ],
       [
         Markup.button.callback(
-          `💎 USDT Deposit Address (All Networks)`,
+          `💎 Pay via Crypto (USDT)`,
           `buy:pay_usdt_nets:${pricing.quantity}`
         ),
       ],
@@ -238,24 +258,15 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     if (wallet.balanceE8 >= pricing.totalE8) {
       rows.push([
         Markup.button.callback(
-          `👛 Pay from Account Balance ($${wallet.balanceUsdt} Available)`,
+          `👛 Pay from Account Balance ($${wallet.balanceUsdt})`,
           `buy:pay_wallet:${pricing.quantity}`
         ),
       ]);
     }
 
-    if (pricing.showBulkUpgradeTip) {
-      rows.push([
-        Markup.button.callback(
-          `🔥 Upgrade to ${pricing.bulkMinQty} Accounts ($${pricing.bulkMinTotalFormatted} USDT)`,
-          `buy:preview:${pricing.bulkMinQty}`
-        ),
-      ]);
-    }
-
     rows.push([
-      Markup.button.callback('🔙 Change Quantity', 'menu:buy'),
-      Markup.button.callback('🏠 Home', 'menu:home'),
+      Markup.button.callback('🔙 Back', `buy:preview:${pricing.quantity}`),
+      Markup.button.callback('❌ Cancel', 'menu:home'),
     ]);
 
     return {
@@ -270,12 +281,12 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     const networks = await binancePay.getUsdtDepositNetworks(false);
 
     const html =
-      `🌐 <b>SELECT BINANCE USDT NETWORK</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `🔢 <b>Order Quantity:</b> <b>${pricing.quantity} Accounts</b>\n` +
-      `💰 <b>Amount to Deposit:</b> <b>$${pricing.totalFormatted} USDT</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `👇 Choose any Binance-supported <b>USDT</b> network below to get your instant deposit address:`;
+      `💎 <b>Select USDT Deposit Network</b>\n\n` +
+      `<blockquote>` +
+      `🔢 <b>Quantity:</b> ${pricing.quantity} Accounts\n` +
+      `💰 <b>Total Deposit:</b> <b>${pricing.totalFormatted} USDT</b>` +
+      `</blockquote>\n\n` +
+      `<blockquote>✅ <i>All Binance USDT networks are supported. Choose your network below:</i></blockquote>`;
 
     const rows = [];
     for (let i = 0; i < networks.length; i += 2) {
@@ -288,7 +299,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     }
 
     rows.push([
-      Markup.button.callback('🔙 Back to Payment Methods', `buy:preview:${pricing.quantity}`),
+      Markup.button.callback('🔙 Back to Payment Methods', `buy:pay:${pricing.quantity}`),
     ]);
 
     return {
@@ -299,35 +310,37 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
 
   function renderInvoicePayload(order) {
     const s = getStoreViewSettings();
-    const tierLabel = order.is_bulk ? '🔥 Bulk Discount Tier' : 'Standard Tier';
     const remaining = formatRemainingTime(order.expires_at_ms);
 
-    let paymentDetailsSection = '';
-    let stepsSection = '';
+    let html = '';
     let verifyButtonLabel = '✅ Verify Payment (Submit Order ID)';
 
     if (order.payment_method === 'USDT_CHAIN') {
       const netTitle = order.payment_network_name || order.payment_network || 'USDT Network';
+      const netCode = order.payment_network || 'USDT';
       const addrDisplay = order.deposit_address
         ? `<code>${escapeHtml(order.deposit_address)}</code>`
         : '<i>Unavailable</i>';
-      const memoLine = order.deposit_tag
-        ? `\n• ⚠️ <b>REQUIRED MEMO / TAG:</b> <code>${escapeHtml(order.deposit_tag)}</code>`
+      const memoBlock = order.deposit_tag
+        ? `\n⚠️ <b>Required Memo / Tag:</b> <code>${escapeHtml(order.deposit_tag)}</code>`
         : '';
 
-      paymentDetailsSection =
-        `💎 <b>USDT DEPOSIT DETAILS (BINANCE)</b>\n` +
-        `• <b>Coin:</b> <b>USDT</b> <i>(Strictly USDT only!)</i>\n` +
-        `• <b>Selected Network:</b> <b>${escapeHtml(netTitle)}</b> (<code>${escapeHtml(order.payment_network || '')}</code>)\n` +
-        `• <b>USDT Deposit Address (tap to copy):</b>\n${addrDisplay}${memoLine}\n` +
-        `⚠️ <i>Important: Cover your wallet/exchange withdrawal fee so Binance receives at least <b>${escapeHtml(order.total_usdt)} USDT</b>!</i>`;
-
-      stepsSection =
-        `⚡ <b>AUTO-VERIFICATION STEPS:</b>\n` +
-        `1️⃣ Send exact <code>${escapeHtml(order.total_usdt)}</code> <b>USDT</b> via <b>${escapeHtml(netTitle)}</b> to the address above\n` +
-        `2️⃣ Wait until your transfer is confirmed on blockchain\n` +
-        `3️⃣ Copy your <b>Transaction Hash (TxID)</b>\n` +
-        `4️⃣ <b>Paste your TxID / Hash right here in chat</b> (or tap Verify below)!`;
+      html =
+        `💎 <b>USDT Crypto Deposit</b>\n\n` +
+        `<blockquote>` +
+        `💰 <b>Deposit Amount:</b> <code>${escapeHtml(order.total_usdt)}</code> <b>USDT</b>\n` +
+        `🌐 <b>Network:</b> <b>${escapeHtml(netTitle)}</b> (<code>${escapeHtml(netCode)}</code>)\n` +
+        `🔢 <b>Quantity:</b> ${order.quantity} Accounts  •  #${escapeHtml(order.order_code)}\n` +
+        `⏳ <b>Time left:</b> ${remaining}` +
+        `</blockquote>\n\n` +
+        `<b>Wallet Address:</b>\n${addrDisplay}${memoBlock}\n\n` +
+        `<blockquote>📌 <b>How to send from Binance:</b>\n` +
+        `1️⃣ Open Binance → <b>Wallets</b> → <b>Withdraw</b>\n` +
+        `2️⃣ Select <b>USDT</b>\n` +
+        `3️⃣ Paste the wallet address provided\n` +
+        `4️⃣ Choose the matching network (<b>${escapeHtml(netCode)}</b>)\n` +
+        `5️⃣ Enter the amount (exclude fee so <b>${escapeHtml(order.total_usdt)} USDT</b> arrives) and confirm</blockquote>\n\n` +
+        `<blockquote>✅ <i>It is Auto Pay — after sending, paste your Transaction Hash (TxID) here and your order completes within moments.</i></blockquote>`;
 
       verifyButtonLabel = '✅ Verify USDT Transaction (Submit TxID)';
     } else {
@@ -335,33 +348,19 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
         ? `<code>${escapeHtml(s.binance_pay_id)}</code>`
         : `<i>(Not configured)</i>`;
 
-      paymentDetailsSection =
-        `🟡 <b>BINANCE ID PAY DETAILS</b>\n` +
-        `• <b>Binance Pay ID (UID):</b> ${payIdDisplay}\n` +
-        `• <b>Account Name:</b> ${escapeHtml(s.binance_pay_name)}\n` +
-        `• <b>Currency:</b> <b>USDT</b> <i>(Strictly USDT only!)</i>\n` +
-        `• <b>Note / Memo:</b> <code>${escapeHtml(order.order_code)}</code>`;
-
-      stepsSection =
-        `⚡ <b>AUTO-VERIFICATION STEPS:</b>\n` +
-        `1️⃣ Open <b>Binance App → Pay → Send</b>\n` +
-        `2️⃣ Enter UID ${payIdDisplay} &amp; send <code>${escapeHtml(order.total_usdt)}</code> <b>USDT</b>\n` +
-        `3️⃣ Copy the <b>Order ID</b> from your Binance payment receipt\n` +
-        `4️⃣ <b>Paste your Binance Order ID right here in chat</b> (or tap Verify below)!`;
+      html =
+        `🟡 <b>Binance Pay</b>\n\n` +
+        `<blockquote>` +
+        `💰 <b>Exact Amount:</b> <code>${escapeHtml(order.total_usdt)}</code> <b>USDT</b>\n` +
+        `🔢 <b>Quantity:</b> ${order.quantity} Accounts  •  #${escapeHtml(order.order_code)}\n` +
+        `📝 <b>Note / Memo:</b> <code>${escapeHtml(order.order_code)}</code>\n` +
+        `⏳ <b>Time left:</b> ${remaining}` +
+        `</blockquote>\n\n` +
+        `Send <b>${escapeHtml(order.total_usdt)} USDT</b> to our Management Binance Pay ID:\n` +
+        `${payIdDisplay}\n\n` +
+        `<blockquote>⚠️ <b>After paying, send the Order ID</b> from your Binance Pay receipt here.\n` +
+        `The system looks up that number immediately and completes your order automatically.</blockquote>`;
     }
-
-    const html =
-      `🧾 <b>PAYMENT INVOICE — #${escapeHtml(order.order_code)}</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `📦 <b>Package:</b> ${escapeHtml(order.product_name)}\n` +
-      `🔢 <b>Quantity:</b> <b>${order.quantity} Accounts</b> (${tierLabel})\n` +
-      `💵 <b>Unit Price:</b> $${escapeHtml(order.unit_price_usdt)} USDT\n` +
-      `💰 <b>EXACT AMOUNT TO PAY:</b> <code>${escapeHtml(order.total_usdt)}</code> <b>USDT</b>\n` +
-      `⏳ <b>Time Remaining:</b> ${remaining}\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `${paymentDetailsSection}\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `${stepsSection}`;
 
     const copyRows = [];
     if (order.payment_method === 'USDT_CHAIN') {
@@ -782,13 +781,15 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     await ctx.answerCbQuery();
     const s = getStoreViewSettings();
     sessions.set(ctx.from.id, { step: 'USER_AWAITING_CUSTOM_QTY' });
+    const promptRange = isUnlimitedQty(s.max_order_qty)
+      ? `<b>${s.min_order_qty}</b> or more (Unlimited)`
+      : `between <b>${s.min_order_qty}</b> and <b>${s.max_order_qty}</b>`;
+
     await safeReplyOrEdit(
       ctx,
-      `✏️ <b>Enter Custom Quantity</b>\n` +
-        `━━━━━━━━━━━━━━━━━━━━━━\n` +
-        `• Standard (${s.min_order_qty}–${Math.max(s.min_order_qty, s.bulk_min_qty - 1)}): <b>$${escapeHtml(s.single_price_usdt)} USDT</b> / acc\n` +
-        `• 🔥 Bulk (${s.bulk_min_qty}–${s.max_order_qty}): <b>$${escapeHtml(s.bulk_price_usdt)} USDT</b> / acc\n\n` +
-        `👇 Type a whole number between <b>${s.min_order_qty}</b> and <b>${s.max_order_qty}</b>:`,
+      `✏️ <b>Enter Custom Quantity</b>\n\n` +
+        `${buildPriceRangeBlock(s)}\n\n` +
+        `👇 Type any whole number (${promptRange}):`,
       Markup.inlineKeyboard([[Markup.button.callback('🔙 Back', 'menu:buy')]])
     );
   });
@@ -797,7 +798,26 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     const qty = Number(ctx.match[1]);
     const s = getStoreViewSettings();
     if (qty < s.min_order_qty) {
-      await ctx.answerCbQuery(`Minimum order is ${s.min_order_qty} accounts!`, {
+      await ctx.answerCbQuery(`Minimum select is ${s.min_order_qty} accounts!`, {
+        show_alert: true,
+      });
+      return;
+    }
+    await ctx.answerCbQuery();
+    sessions.delete(ctx.from.id);
+    try {
+      const { html, keyboard } = renderReviewPurchasePayload(qty);
+      await safeReplyOrEdit(ctx, html, keyboard);
+    } catch (err) {
+      await ctx.reply(`❌ ${escapeHtml(err.message)}`, { parse_mode: 'HTML' });
+    }
+  });
+
+  bot.action(/^buy:pay:(\d+)$/, async (ctx) => {
+    const qty = Number(ctx.match[1]);
+    const s = getStoreViewSettings();
+    if (qty < s.min_order_qty) {
+      await ctx.answerCbQuery(`Minimum select is ${s.min_order_qty} accounts!`, {
         show_alert: true,
       });
       return;
@@ -875,7 +895,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
         ctx,
         `⚠️ <b>Unable to Load USDT Networks</b>\n\n<code>${escapeHtml(err.message)}</code>`,
         Markup.inlineKeyboard([
-          [Markup.button.callback('🔙 Back to Payment Options', `buy:preview:${qty}`)],
+          [Markup.button.callback('🔙 Back to Payment Options', `buy:pay:${qty}`)],
         ])
       );
     }
@@ -1257,8 +1277,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
   }
 
   function renderPricingTablePayload(s) {
-    const singleMax = Math.max(s.min_order_qty, s.bulk_min_qty - 1);
-    const sampleQtys = [s.min_order_qty, 3, 4, s.bulk_min_qty, 10, 15, s.max_order_qty].filter(
+    const sampleQtys = [2, 3, 4, 5, 10, 15, 20, 25, 50].filter(
       (v, idx, arr) => v >= s.min_order_qty && v <= s.max_order_qty && arr.indexOf(v) === idx
     );
 
@@ -1272,15 +1291,11 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
 
     const html =
       `📊 <b>GEMINI ULTRA PRICING TIERS</b>\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `📦 <b>${escapeHtml(s.product_name)}</b>\n` +
-      `🔢 <b>Minimum Order:</b> ${s.min_order_qty} Accounts\n\n` +
-      `🏷️ <b>Tier Breakdown:</b>\n` +
-      `• <b>${s.min_order_qty} – ${singleMax} Accounts:</b> <b>$${escapeHtml(s.single_price_usdt)} USDT</b> each\n` +
-      `• 🔥 <b>${s.bulk_min_qty} – ${s.max_order_qty} Accounts (Bulk):</b> <b>$${escapeHtml(s.bulk_price_usdt)} USDT</b> each\n\n` +
-      `🧮 <b>Price Examples:</b>\n${breakdownLines}\n` +
-      `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `💳 <b>Accepted Payments:</b> Binance ID Pay &amp; USDT (All Binance Networks)`;
+      `✨ <b>${escapeHtml(s.product_name)}</b>\n\n` +
+      `${buildPriceRangeBlock(s)}\n\n` +
+      `🧮 <b>Quick Price Examples</b>\n` +
+      `<blockquote>${breakdownLines}</blockquote>\n\n` +
+      `<blockquote>💳 <i>Binance ID Pay &amp; All-Network USDT Auto-Pay Supported</i></blockquote>`;
 
     return {
       html,
@@ -1380,13 +1395,16 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
         const s = getStoreViewSettings();
         const qty = Number(text);
         if (!Number.isInteger(qty) || qty < s.min_order_qty || qty > s.max_order_qty) {
+          const rangeMsg = isUnlimitedQty(s.max_order_qty)
+            ? `<b>${s.min_order_qty}</b> or higher`
+            : `between <b>${s.min_order_qty}</b> and <b>${s.max_order_qty}</b>`;
           return ctx.reply(
-            `❌ Minimum order is <b>${s.min_order_qty} accounts</b>. Please enter a whole number between <b>${s.min_order_qty}</b> and <b>${s.max_order_qty}</b>:`,
+            `❌ Minimum select is <b>${s.min_order_qty} accounts</b>. Please enter a whole number (${rangeMsg}):`,
             { parse_mode: 'HTML' }
           );
         }
         sessions.delete(ctx.from.id);
-        const { html, keyboard } = renderPaymentMethodPayload(qty, ctx.from.id);
+        const { html, keyboard } = renderReviewPurchasePayload(qty);
         return ctx.reply(html, { parse_mode: 'HTML', ...keyboard });
       }
 

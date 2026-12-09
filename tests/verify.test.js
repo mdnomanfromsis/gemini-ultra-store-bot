@@ -78,19 +78,18 @@ function createMockFetch({ payTransactionsFn, depositsFn, serverTimeMs = 1765280
   };
 }
 
-test('Minimum Quantity >= 2 & Tiered Pricing: $35 (2-4) and $22 bulk (5-20)', () => {
+test('Minimum Quantity >= 2 & Tiered Pricing: $35 (2-4) and $22 bulk (5-Unlimited)', () => {
   const settings = {
     single_price_usdt: '35.00',
     bulk_price_usdt: '22.00',
     bulk_min_qty: 5,
     min_order_qty: 2,
-    max_order_qty: 20,
+    max_order_qty: 100000,
   };
 
   // Selecting 0 or 1 account MUST be rejected!
   assert.throws(() => calculateTierPricing(0, settings));
   assert.throws(() => calculateTierPricing(1, settings), /Minimum order is 2 accounts/);
-  assert.throws(() => calculateTierPricing(21, settings));
 
   const p2 = calculateTierPricing(2, settings);
   assert.equal(p2.isBulk, false);
@@ -106,6 +105,15 @@ test('Minimum Quantity >= 2 & Tiered Pricing: $35 (2-4) and $22 bulk (5-20)', ()
   assert.equal(p5.isBulk, true);
   assert.equal(p5.unitPriceFormatted, '22.00');
   assert.equal(p5.totalFormatted, '110.00');
+
+  // Bulk 5-Unlimited works for 25 and 100 accounts at $22/acc!
+  const p25 = calculateTierPricing(25, settings);
+  assert.equal(p25.isBulk, true);
+  assert.equal(p25.totalFormatted, '550.00');
+
+  const p100 = calculateTierPricing(100, settings);
+  assert.equal(p100.isBulk, true);
+  assert.equal(p100.totalFormatted, '2200.00');
 });
 
 test('Explorer URL & TxHash sanitizer extracts clean hashes', () => {

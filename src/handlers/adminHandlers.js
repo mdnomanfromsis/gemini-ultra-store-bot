@@ -5,6 +5,8 @@ const {
   parseUsdtToE8,
   formatE8ToUsdt,
   formatTimestampUtc,
+  formatQtyUpper,
+  UNLIMITED_QTY,
 } = require('../utils/formatters');
 const { sendDeliveredAccountsToChat, buildMainReplyKeyboard } = require('../utils/deliveryHelper');
 const { executeBroadcast } = require('../services/broadcastService');
@@ -55,7 +57,7 @@ function registerAdminHandlers({ bot, db, binancePay, config, sessions }) {
       `⚙️ <b>Current Store Config:</b>\n` +
       `• <b>Status:</b> ${storeStatus} (Min Qty: ${escapeHtml(s.min_order_qty || '2')})\n` +
       `• <b>Standard Price:</b> $${escapeHtml(s.single_price_usdt)} USDT\n` +
-      `• <b>Bulk (${escapeHtml(s.bulk_min_qty)}–${escapeHtml(s.max_order_qty)}):</b> $${escapeHtml(s.bulk_price_usdt)} USDT\n` +
+      `• <b>Bulk (${escapeHtml(s.bulk_min_qty)}–${formatQtyUpper(s.max_order_qty)}):</b> $${escapeHtml(s.bulk_price_usdt)} USDT\n` +
       `• <b>Binance Pay ID:</b> <code>${escapeHtml(payId)}</code>\n` +
       `• <b>Binance API + All USDT Nets:</b> ${apiReady} (Strict Note: ${strictNote})\n` +
       `• <b>Support:</b> @${escapeHtml(support.replace(/^@+/, ''))}`;
@@ -440,18 +442,18 @@ function registerAdminHandlers({ bot, db, binancePay, config, sessions }) {
       `📦 <b>Title:</b> ${escapeHtml(s.product_name)}\n` +
       `📝 <b>Description:</b>\n${escapeHtml(s.product_description)}\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
-      `💵 <b>Single Price (1–${Math.max(1, Number(s.bulk_min_qty) - 1)}):</b> <b>$${escapeHtml(s.single_price_usdt)} USDT</b>\n` +
-      `🔥 <b>Bulk Price (${escapeHtml(s.bulk_min_qty)}–${escapeHtml(s.max_order_qty)}):</b> <b>$${escapeHtml(s.bulk_price_usdt)} USDT</b>\n` +
+      `💵 <b>Standard Price (${escapeHtml(s.min_order_qty || '2')}–${Math.max(2, Number(s.bulk_min_qty) - 1)}):</b> <b>$${escapeHtml(s.single_price_usdt)} USDT</b>\n` +
+      `🔥 <b>Bulk Price (${escapeHtml(s.bulk_min_qty)}–${formatQtyUpper(s.max_order_qty)}):</b> <b>$${escapeHtml(s.bulk_price_usdt)} USDT</b>\n` +
       `💬 <b>Support Username:</b> @${escapeHtml((s.support_username || '').replace(/^@+/, ''))}\n` +
       `🏪 <b>Store Checkout:</b> ${active ? '🟢 Active' : '🔴 Paused'}`;
 
     const keyboard = Markup.inlineKeyboard([
       [
-        Markup.button.callback('💵 Edit Single Price', 'admin:set:single_price'),
+        Markup.button.callback('💵 Edit Standard Price', 'admin:set:single_price'),
         Markup.button.callback('🔥 Edit Bulk Price', 'admin:set:bulk_price'),
       ],
       [
-        Markup.button.callback('🔢 Edit Bulk Range (5-20)', 'admin:set:bulk_range'),
+        Markup.button.callback('🔢 Edit Bulk Range (5+)', 'admin:set:bulk_range'),
         Markup.button.callback('💬 Edit Support @User', 'admin:set:support'),
       ],
       [
@@ -845,19 +847,23 @@ function registerAdminHandlers({ bot, db, binancePay, config, sessions }) {
             if (e8 <= 0n) throw new Error('Price must be greater than 0.');
             db.setSetting('bulk_price_usdt', formatE8ToUsdt(e8, 2));
           } else if (field === 'bulk_range') {
-            const nums = text.split(/[\s,\-]+/).map(Number);
+            const parts = text.trim().split(/[\s,\-]+/);
+            const minBulk = Number(parts[0]);
+            const rawMax = (parts[1] || 'unlimited').toLowerCase();
+            const maxBulk =
+              rawMax === 'unlimited' || rawMax === 'inf' || rawMax === '+'
+                ? UNLIMITED_QTY
+                : Number(rawMax);
             if (
-              nums.length !== 2 ||
-              !Number.isInteger(nums[0]) ||
-              !Number.isInteger(nums[1]) ||
-              nums[0] < 2 ||
-              nums[1] < nums[0] ||
-              nums[1] > 500
+              !Number.isInteger(minBulk) ||
+              minBulk < 2 ||
+              !Number.isInteger(maxBulk) ||
+              maxBulk < minBulk
             ) {
-              throw new Error('Enter two valid whole numbers like: 5 20');
+              throw new Error('Enter like "5 unlimited" or "5 50"');
             }
-            db.setSetting('bulk_min_qty', String(nums[0]));
-            db.setSetting('max_order_qty', String(nums[1]));
+            db.setSetting('bulk_min_qty', String(minBulk));
+            db.setSetting('max_order_qty', String(maxBulk));
           } else if (field === 'support') {
             const clean = text.replace(/^@+/, '').replace(/^https?:\/\/t\.me\//i, '').trim();
             db.setSetting('support_username', clean);
