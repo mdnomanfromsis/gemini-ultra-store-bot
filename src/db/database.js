@@ -178,12 +178,25 @@ class StoreDatabase {
 
   _seedDefaults() {
     const now = Date.now();
+    const richProductDescription =
+      '🚀 20x higher usage limits in Gemini app than Pro plan\n' +
+      '☁️ 30 TB Storage • Early access to new innovations\n\n' +
+      '✨ Included Ultra Features:\n' +
+      '• Google Flow & Google Flow Music\n' +
+      '• Google Search (Gemini 4 Carbon, Nano Banana 3 & more)\n' +
+      '• Gemini in Gmail, Docs, Vids, Sheets & Slides\n' +
+      '• Gemini Notebook (Audio & Video Overviews, Quizzes)\n' +
+      '• Google Antigravity (Gemini 4 Carbon & Opus 5.5)\n' +
+      '• Google Developer Program Premium (Higher Cloud Credits)\n' +
+      '• Google AI Studio & Project Genie (Genie 3 World Model)\n' +
+      '• Gemini in Android Studio\n' +
+      '• Colab (1,000 Compute Units/month)\n' +
+      '• YouTube Premium • Family (Up to 6 accounts)\n' +
+      '• Google Home Premium • Advanced';
+
     const defaults = {
       product_name: 'Gemini Ultra — 1 Month (20x Package)',
-      product_description:
-        '✨ Google Gemini Ultra 1-Month Subscription (20x Usage Tier)\n' +
-        '⚡ 100% Automated Instant Delivery after Payment Verification\n' +
-        '🔒 Private Access • High Speed • Full Term Warranty',
+      product_description: richProductDescription,
       single_price_usdt: '35.00',
       bulk_price_usdt: '22.00',
       bulk_min_qty: '5',
@@ -214,6 +227,12 @@ class StoreDatabase {
       }
       this.setSetting('enable_onchain_deposit', 'true');
       this.setSetting('schema_v2_migrated', 'true');
+    }
+
+    // Upgrade product description to include full Gemini Ultra 20x + 30 TB + 13 official features
+    if (this.getSetting('schema_v3_features_migrated', '') !== 'true') {
+      this.setSetting('product_description', richProductDescription);
+      this.setSetting('schema_v3_features_migrated', 'true');
     }
 
     if (this.defaultConfig?.binance?.payId && !this.getSetting('binance_pay_id')) {

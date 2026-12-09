@@ -864,7 +864,7 @@ function registerAdminHandlers({ bot, db, binancePay, config, sessions }) {
           } else if (field === 'title') {
             db.setSetting('product_name', text.slice(0, 120));
           } else if (field === 'desc') {
-            db.setSetting('product_description', text.slice(0, 800));
+            db.setSetting('product_description', text.slice(0, 2500));
           } else if (field === 'pay_id') {
             db.setSetting('binance_pay_id', text.replace(/\s+/g, ''));
           } else if (field === 'pay_name') {

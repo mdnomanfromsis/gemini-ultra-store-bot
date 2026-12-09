@@ -92,13 +92,14 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     const inlineRows = [
       [Markup.button.callback('🛒 Buy Gemini Ultra (20x)', 'menu:buy')],
       [
+        Markup.button.callback('✨ Full Plan Features', 'menu:features'),
+        Markup.button.callback('📊 Pricing Tiers', 'menu:pricing'),
+      ],
+      [
         Markup.button.callback(`💰 My Balance ($${wallet.balanceUsdt})`, 'menu:balance'),
         Markup.button.callback('📦 My Orders', 'menu:orders'),
       ],
-      [
-        Markup.button.callback('📊 Pricing Tiers', 'menu:pricing'),
-        getSupportInlineButton(s.support_username, '💬 Support'),
-      ],
+      [getSupportInlineButton(s.support_username, '💬 Customer Support')],
     ];
 
     return {
@@ -659,6 +660,12 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     await ctx.reply(html, { parse_mode: 'HTML', ...keyboard });
   });
 
+  bot.hears('✨ Plan Features', async (ctx) => {
+    sessions.delete(ctx.from.id);
+    const { html, keyboard } = renderPlanFeaturesPayload(getStoreViewSettings());
+    await ctx.reply(html, { parse_mode: 'HTML', ...keyboard });
+  });
+
   bot.hears(['📊 Pricing Tiers', '📊 Pricing & Stock'], async (ctx) => {
     sessions.delete(ctx.from.id);
     const { html, keyboard } = renderPricingTablePayload(getStoreViewSettings());
@@ -698,6 +705,13 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     await ctx.answerCbQuery();
     sessions.delete(ctx.from.id);
     const { html, keyboard } = renderBalancePayload(ctx.from.id, getStoreViewSettings());
+    await safeReplyOrEdit(ctx, html, keyboard);
+  });
+
+  bot.action('menu:features', async (ctx) => {
+    await ctx.answerCbQuery();
+    sessions.delete(ctx.from.id);
+    const { html, keyboard } = renderPlanFeaturesPayload(getStoreViewSettings());
     await safeReplyOrEdit(ctx, html, keyboard);
   });
 
@@ -1159,6 +1173,52 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
         [Markup.button.callback('🛒 Buy Gemini Ultra', 'menu:buy')],
         [
           getSupportInlineButton(s.support_username, '💬 Contact Support'),
+          Markup.button.callback('🏠 Home', 'menu:home'),
+        ],
+      ]),
+    };
+  }
+
+  function renderPlanFeaturesPayload(s) {
+    const html =
+      `✨ <b>GEMINI ULTRA (20x) — INCLUDED PLAN FEATURES</b>\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `🚀 <b>20x higher usage limits in Gemini app than Pro plan</b>\n` +
+      `☁️ <b>30 TB Storage</b> • Early access to new innovations\n` +
+      `━━━━━━━━━━━━━━━━━━━━━━\n` +
+      `🎬 <b>Google Flow</b>\n` +
+      `<i>Higher access to AI creative studio tool to create cinematic scenes &amp; stories with Google's advanced generative models</i>\n\n` +
+      `🔍 <b>Google Search</b>\n` +
+      `<i>Highest access to Gemini 4 Carbon, Nano Banana 3, and more</i>\n\n` +
+      `✉️ <b>Gemini in Gmail, Docs, Vids, and more</b>\n` +
+      `<i>Higher access to Gemini directly in Google apps like Docs, Sheets, and Slides</i>\n\n` +
+      `📓 <b>Gemini Notebook</b>\n` +
+      `<i>Expanded access with Audio &amp; Video Overviews, Quizzes, and more</i>\n\n` +
+      `🚀 <b>Google Antigravity</b>\n` +
+      `<i>Higher rate limits to advanced models, including Gemini 4 Carbon and Opus 5.5, in Google Antigravity</i>\n\n` +
+      `🛠️ <b>Google Developer Program premium</b>\n` +
+      `<i>Build, learn, and grow faster with Codelabs, Communities, and higher Cloud credits</i>\n\n` +
+      `🧪 <b>Google AI Studio</b>\n` +
+      `<i>Highest limits to prototype, experiment, and build with Gemini 4 Carbon &amp; media generation models</i>\n\n` +
+      `🌍 <b>Project Genie</b>\n` +
+      `<i>Create and explore interactive worlds in real-time with breakthrough Genie 3 world model</i>\n\n` +
+      `🎵 <b>Google Flow Music</b>\n` +
+      `<i>Highest access to Google's AI music studio</i>\n\n` +
+      `🤖 <b>Gemini in Android Studio</b>\n` +
+      `<i>Expanded limits to best Gemini models for agentic AI assistance</i>\n\n` +
+      `💻 <b>Colab</b>\n` +
+      `<i>1,000 compute units per month, premium accelerators, background execution, longest runtimes &amp; higher Gemini limits</i>\n\n` +
+      `▶️ <b>YouTube Premium • Family</b>\n` +
+      `<i>YouTube and YouTube Music ad-free, offline, and in background on up to 6 accounts</i>\n\n` +
+      `🏠 <b>Google Home Premium • Advanced</b>\n` +
+      `<i>24/7 video history, event descriptions, and more</i>`;
+
+    return {
+      html,
+      keyboard: Markup.inlineKeyboard([
+        [Markup.button.callback('🛒 Buy Gemini Ultra Now', 'menu:buy')],
+        [
+          Markup.button.callback('📊 View Pricing Tiers', 'menu:pricing'),
           Markup.button.callback('🏠 Home', 'menu:home'),
         ],
       ]),

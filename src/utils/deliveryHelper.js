@@ -21,8 +21,8 @@ function getSupportInlineButton(rawSupportUsername, label = '💬 Customer Suppo
 function buildMainReplyKeyboard(isAdminUser = false) {
   const rows = [
     ['🛒 Buy Gemini Ultra', '💰 My Balance'],
-    ['📦 My Orders', '📊 Pricing Tiers'],
-    ['💬 Customer Support'],
+    ['✨ Plan Features', '📊 Pricing Tiers'],
+    ['📦 My Orders', '💬 Customer Support'],
   ];
   if (isAdminUser) {
     rows.push(['🛡️ Admin Panel']);
