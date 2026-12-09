@@ -1,0 +1,17 @@
+{
+  "name": "gemini-ultra-store-bot",
+  "version": "1.0.0",
+  "description": "High-security Telegram Store Bot for Gemini Ultra 1-Month (20x) with automated Binance Pay USDT verification",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node --no-warnings src/index.js",
+    "test": "node --no-warnings --test tests/verify.test.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "telegraf": "^4.16.3"
+  }
+}
