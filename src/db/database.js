@@ -202,11 +202,7 @@ class StoreDatabase {
       bulk_min_qty: '5',
       min_order_qty: '2',
       max_order_qty: '100000',
-      binance_pay_id: this.defaultConfig?.binance?.payId || '',
-      binance_pay_name: this.defaultConfig?.binance?.payName || 'Gemini Ultra Store',
       support_username: this.defaultConfig?.supportUsername || '',
-      strict_note_match: this.defaultConfig?.binance?.strictNoteMatch ? 'true' : 'false',
-      enable_onchain_deposit: 'true',
       store_active: 'true',
     };
 
@@ -220,12 +216,11 @@ class StoreDatabase {
 
     this._loadSettingsCache();
 
-    // Upgrade existing v1 DB settings: enforce min_order_qty >= 2 and enable all-network USDT deposits
+    // Upgrade existing v1 DB settings: enforce min_order_qty >= 2
     if (this.getSetting('schema_v2_migrated', '') !== 'true') {
       if (Number(this.getSetting('min_order_qty', '2')) < 2) {
         this.setSetting('min_order_qty', '2');
       }
-      this.setSetting('enable_onchain_deposit', 'true');
       this.setSetting('schema_v2_migrated', 'true');
     }
 
@@ -240,9 +235,23 @@ class StoreDatabase {
       this.setSetting('schema_v3_features_migrated', 'true');
     }
 
-    if (this.defaultConfig?.binance?.payId && !this.getSetting('binance_pay_id')) {
-      this.setSetting('binance_pay_id', this.defaultConfig.binance.payId);
+    // Remove legacy Binance settings when migrating store to Bybit USDT
+    if (this.getSetting('bybit_v1_migrated', '') !== 'true') {
+      const delStmt = this.db.prepare('DELETE FROM settings WHERE key = ?');
+      for (const oldKey of [
+        'binance_pay_id',
+        'binance_pay_name',
+        'binance_api_key',
+        'binance_api_secret',
+        'strict_note_match',
+        'enable_onchain_deposit',
+      ]) {
+        delStmt.run(oldKey);
+        this._settingsCache.delete(oldKey);
+      }
+      this.setSetting('bybit_v1_migrated', 'true');
     }
+
     if (this.defaultConfig?.supportUsername && !this.getSetting('support_username')) {
       this.setSetting('support_username', this.defaultConfig.supportUsername);
     }
@@ -573,11 +582,12 @@ class StoreDatabase {
     isBulk,
     unitPriceUsdt,
     totalUsdt,
-    paymentMethod = 'BINANCE_PAY',
+    paymentMethod = 'USDT_CHAIN',
     paymentNetwork = null,
     paymentNetworkName = null,
     depositAddress = null,
     depositTag = null,
+    exchangeNowMs,
     binanceNowMs,
     expiryMinutes,
     maxPendingPerUser,
@@ -634,7 +644,7 @@ class StoreDatabase {
           depositAddress ?? null,
           depositTag ?? null,
           now,
-          Number(binanceNowMs || now),
+          Number(exchangeNowMs || binanceNowMs || now),
           expiresAtMs
         );
 

@@ -4,8 +4,6 @@ const {
   calculateTierPricing,
   formatRemainingTime,
   formatTimestampUtc,
-  formatQtyUpper,
-  formatQtyRange,
   isUnlimitedQty,
   UNLIMITED_QTY,
 } = require('../utils/formatters');
@@ -38,7 +36,7 @@ async function safeReplyOrEdit(ctx, html, keyboardMarkup, forceNewMessage = fals
   return ctx.reply(html, extra);
 }
 
-function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
+function registerUserHandlers({ bot, db, bybitPay, config, sessions }) {
   function getStoreViewSettings() {
     const s = db.getAllSettings();
     const minQty = Math.max(2, Number(s.min_order_qty || 2));
@@ -52,8 +50,6 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       bulk_min_qty: bulkMinQty,
       min_order_qty: minQty,
       max_order_qty: maxQty,
-      binance_pay_id: s.binance_pay_id || config.binance.payId || '',
-      binance_pay_name: s.binance_pay_name || config.binance.payName || 'Gemini Ultra Store',
       support_username: s.support_username || config.supportUsername || '',
       store_active: s.store_active !== 'false',
     };
@@ -104,7 +100,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       `💰 <b>PRICING &amp; ORDER RULES</b>\n` +
       `${buildPriceRangeBlock(s)}\n` +
       `${walletBanner}` +
-      `<blockquote>⚡ <i>Instant 24/7 Auto-Delivery • Binance Pay &amp; USDT (All Networks)</i></blockquote>` +
+      `<blockquote>⚡ <i>Instant 24/7 Auto-Delivery • Bybit USDT Crypto Auto-Pay</i></blockquote>` +
       `${statusBanner}`;
 
     const inlineRows = [
@@ -150,7 +146,6 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       `${buildPriceRangeBlock(s)}\n\n` +
       `Choose quantity (${rangeHint}):`;
 
-    // Clean 4-column number grid matching screenshot (1 removed, starts strictly from 2)
     const quickQtys = [2, 3, 4, 5, 10, 15, 20, 25].filter(
       (q) => q >= s.min_order_qty && q <= s.max_order_qty
     );
@@ -171,9 +166,6 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     };
   }
 
-  /**
-   * Clean "Review your purchase" screen matching screenshots 2-4.
-   */
   function renderReviewPurchasePayload(qty) {
     const s = getStoreViewSettings();
     const pricing = calculateTierPricing(qty, s);
@@ -193,7 +185,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       `</blockquote>\n\n` +
       `💰 <b>Total: ${pricing.totalFormatted} USDT</b>\n` +
       `${smartTip}\n` +
-      `<blockquote>✅ <i>Proceed to select Binance Pay or USDT Crypto after confirmation.</i></blockquote>`;
+      `<blockquote>✅ <i>Proceed to select your USDT Crypto network after confirmation.</i></blockquote>`;
 
     const rows = [
       [
@@ -236,17 +228,11 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       `✨ <b>${escapeHtml(s.product_name)}</b>\n` +
       `Quantity: <b>${pricing.quantity}</b>  •  💰 Total: <b>${pricing.totalFormatted} USDT</b>\n\n` +
       `<blockquote>💎 <b>Choose your preferred payment method:</b></blockquote>\n` +
-      `<blockquote>🟡 <b>Binance is supported</b></blockquote>\n` +
-      `<blockquote>✅ <i>It is Auto Pay, your order is completed within a few minutes.</i></blockquote>` +
+      `<blockquote>🟠 <b>Bybit USDT Networks Supported</b></blockquote>\n` +
+      `<blockquote>✅ <i>It is Auto Pay — select your USDT network, send exact USDT, and your order completes within moments.</i></blockquote>` +
       `${walletQuote}`;
 
     const rows = [
-      [
-        Markup.button.callback(
-          `🟡 Pay via Binance Pay`,
-          `buy:pay_binance:${pricing.quantity}`
-        ),
-      ],
       [
         Markup.button.callback(
           `💎 Pay via Crypto (USDT)`,
@@ -278,15 +264,15 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
   async function renderUsdtNetworkPickerPayload(qty) {
     const s = getStoreViewSettings();
     const pricing = calculateTierPricing(qty, s);
-    const networks = await binancePay.getUsdtDepositNetworks(false);
+    const networks = await bybitPay.getUsdtDepositNetworks(false);
 
     const html =
-      `💎 <b>Select USDT Deposit Network</b>\n\n` +
+      `💎 <b>Select Bybit USDT Deposit Network</b>\n\n` +
       `<blockquote>` +
       `🔢 <b>Quantity:</b> ${pricing.quantity} Accounts\n` +
       `💰 <b>Total Deposit:</b> <b>${pricing.totalFormatted} USDT</b>` +
       `</blockquote>\n\n` +
-      `<blockquote>✅ <i>All Binance USDT networks are supported. Choose your network below:</i></blockquote>`;
+      `<blockquote>✅ <i>Choose your preferred USDT network below (BSC/BEP20 is not used):</i></blockquote>`;
 
     const rows = [];
     for (let i = 0; i < networks.length; i += 2) {
@@ -312,90 +298,54 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     const s = getStoreViewSettings();
     const remaining = formatRemainingTime(order.expires_at_ms);
 
-    let html = '';
-    let verifyButtonLabel = '✅ Verify Payment (Submit Order ID)';
+    const netTitle = order.payment_network_name || order.payment_network || 'USDT Network';
+    const netCode = order.payment_network || 'USDT';
+    const addrDisplay = order.deposit_address
+      ? `<code>${escapeHtml(order.deposit_address)}</code>`
+      : '<i>Unavailable — please cancel and select a USDT network</i>';
+    const memoBlock = order.deposit_tag
+      ? `\n⚠️ <b>Required Memo / Tag:</b> <code>${escapeHtml(order.deposit_tag)}</code>`
+      : '';
 
-    if (order.payment_method === 'USDT_CHAIN') {
-      const netTitle = order.payment_network_name || order.payment_network || 'USDT Network';
-      const netCode = order.payment_network || 'USDT';
-      const addrDisplay = order.deposit_address
-        ? `<code>${escapeHtml(order.deposit_address)}</code>`
-        : '<i>Unavailable</i>';
-      const memoBlock = order.deposit_tag
-        ? `\n⚠️ <b>Required Memo / Tag:</b> <code>${escapeHtml(order.deposit_tag)}</code>`
-        : '';
-
-      html =
-        `💎 <b>USDT Crypto Deposit</b>\n\n` +
-        `<blockquote>` +
-        `💰 <b>Deposit Amount:</b> <code>${escapeHtml(order.total_usdt)}</code> <b>USDT</b>\n` +
-        `🌐 <b>Network:</b> <b>${escapeHtml(netTitle)}</b> (<code>${escapeHtml(netCode)}</code>)\n` +
-        `🔢 <b>Quantity:</b> ${order.quantity} Accounts  •  #${escapeHtml(order.order_code)}\n` +
-        `⏳ <b>Time left:</b> ${remaining}` +
-        `</blockquote>\n\n` +
-        `<b>Wallet Address:</b>\n${addrDisplay}${memoBlock}\n\n` +
-        `<blockquote>📌 <b>How to send from Binance:</b>\n` +
-        `1️⃣ Open Binance → <b>Wallets</b> → <b>Withdraw</b>\n` +
-        `2️⃣ Select <b>USDT</b>\n` +
-        `3️⃣ Paste the wallet address provided\n` +
-        `4️⃣ Choose the matching network (<b>${escapeHtml(netCode)}</b>)\n` +
-        `5️⃣ Enter the amount (exclude fee so <b>${escapeHtml(order.total_usdt)} USDT</b> arrives) and confirm</blockquote>\n\n` +
-        `<blockquote>✅ <i>It is Auto Pay — after sending, paste your Transaction Hash (TxID) here and your order completes within moments.</i></blockquote>`;
-
-      verifyButtonLabel = '✅ Verify USDT Transaction (Submit TxID)';
-    } else {
-      const payIdDisplay = s.binance_pay_id
-        ? `<code>${escapeHtml(s.binance_pay_id)}</code>`
-        : `<i>(Not configured)</i>`;
-
-      html =
-        `🟡 <b>Binance Pay</b>\n\n` +
-        `<blockquote>` +
-        `💰 <b>Exact Amount:</b> <code>${escapeHtml(order.total_usdt)}</code> <b>USDT</b>\n` +
-        `🔢 <b>Quantity:</b> ${order.quantity} Accounts  •  #${escapeHtml(order.order_code)}\n` +
-        `📝 <b>Note / Memo:</b> <code>${escapeHtml(order.order_code)}</code>\n` +
-        `⏳ <b>Time left:</b> ${remaining}` +
-        `</blockquote>\n\n` +
-        `Send <b>${escapeHtml(order.total_usdt)} USDT</b> to our Management Binance Pay ID:\n` +
-        `${payIdDisplay}\n\n` +
-        `<blockquote>⚠️ <b>After paying, send the Order ID</b> from your Binance Pay receipt here.\n` +
-        `The system looks up that number immediately and completes your order automatically.</blockquote>`;
-    }
+    const html =
+      `💎 <b>Bybit USDT Crypto Deposit</b>\n\n` +
+      `<blockquote>` +
+      `💰 <b>Deposit Amount:</b> <code>${escapeHtml(order.total_usdt)}</code> <b>USDT</b>\n` +
+      `🌐 <b>Network:</b> <b>${escapeHtml(netTitle)}</b> (<code>${escapeHtml(netCode)}</code>)\n` +
+      `🔢 <b>Quantity:</b> ${order.quantity} Accounts  •  #${escapeHtml(order.order_code)}\n` +
+      `⏳ <b>Time left:</b> ${remaining}` +
+      `</blockquote>\n\n` +
+      `<b>Wallet Address:</b>\n${addrDisplay}${memoBlock}\n\n` +
+      `<blockquote>📌 <b>How to send USDT:</b>\n` +
+      `1️⃣ Open your Exchange or Crypto Wallet → <b>Withdraw / Send</b>\n` +
+      `2️⃣ Select <b>USDT</b>\n` +
+      `3️⃣ Paste the wallet address shown above\n` +
+      `4️⃣ Select the exact matching network (<b>${escapeHtml(netCode)}</b>)\n` +
+      `5️⃣ Enter amount (cover withdrawal fee so exact <b>${escapeHtml(order.total_usdt)} USDT</b> arrives) and confirm</blockquote>\n\n` +
+      `<blockquote>✅ <i>It is Auto Pay — after sending, paste your Transaction Hash (TxID) here and your order completes automatically.</i></blockquote>`;
 
     const copyRows = [];
-    if (order.payment_method === 'USDT_CHAIN') {
-      if (order.deposit_address) {
-        copyRows.push([
-          copyTextButton(
-            `📋 Copy ${order.payment_network || 'USDT'} Deposit Address`,
-            order.deposit_address
-          ),
-        ]);
-      }
-      const secondCopyRow = [
-        copyTextButton(`📋 Copy Amount (${order.total_usdt})`, order.total_usdt),
-      ];
-      if (order.deposit_tag) {
-        secondCopyRow.push(copyTextButton('📋 Copy Memo / Tag', order.deposit_tag));
-      }
-      copyRows.push(secondCopyRow);
-    } else {
-      if (s.binance_pay_id) {
-        copyRows.push([
-          copyTextButton(`📋 Copy Binance Pay ID (${s.binance_pay_id})`, s.binance_pay_id),
-        ]);
-      }
+    if (order.deposit_address) {
       copyRows.push([
-        copyTextButton(`📋 Copy Amount (${order.total_usdt})`, order.total_usdt),
-        copyTextButton(`📋 Copy Note (${order.order_code})`, order.order_code),
+        copyTextButton(
+          `📋 Copy ${order.payment_network || 'USDT'} Deposit Address`,
+          order.deposit_address
+        ),
       ]);
     }
+    const secondCopyRow = [
+      copyTextButton(`📋 Copy Amount (${order.total_usdt})`, order.total_usdt),
+    ];
+    if (order.deposit_tag) {
+      secondCopyRow.push(copyTextButton('📋 Copy Memo / Tag', order.deposit_tag));
+    }
+    copyRows.push(secondCopyRow);
 
     const keyboard = Markup.inlineKeyboard([
       ...copyRows,
       [
         Markup.button.callback(
-          verifyButtonLabel,
+          '✅ Verify USDT Transaction (Submit TxID)',
           `order:verify_prompt:${order.order_code}`
         ),
       ],
@@ -500,13 +450,13 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     }
 
     const checkingMsg = await ctx.reply(
-      `🔍 <b>Verifying your transaction with Binance...</b>\n<i>Checking currency, exact USDT amount &amp; anti-duplicate ledger...</i>`,
+      `🔍 <b>Verifying your USDT transaction on Bybit...</b>\n<i>Checking token, network confirmations, exact USDT amount &amp; anti-duplicate ledger...</i>`,
       { parse_mode: 'HTML' }
     );
 
     let verifyResult;
     try {
-      verifyResult = await binancePay.verifyOrderPayment({
+      verifyResult = await bybitPay.verifyOrderPayment({
         order,
         rawSubmittedId: rawTxInput,
         isTxAlreadyUsed: (key) => db.isTxKeyUsed(key),
@@ -517,9 +467,9 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       } catch (_) {}
 
       const msg =
-        err.code === 'BINANCE_NOT_CONFIGURED'
+        err.code === 'BYBIT_NOT_CONFIGURED'
           ? '⚠️ Automatic verification is temporarily unavailable. Please contact Customer Support with your receipt!'
-          : `⚠️ Temporary connection issue reaching Binance API: <code>${escapeHtml(err.message)}</code>\nPlease try again in 10 seconds.`;
+          : `⚠️ Temporary connection issue reaching Bybit API: <code>${escapeHtml(err.message)}</code>\nPlease try again in 10 seconds.`;
 
       return ctx.reply(msg, {
         parse_mode: 'HTML',
@@ -560,13 +510,13 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
             `👤 <b>User:</b> ${username ? `@${escapeHtml(username)}` : 'No username'} (<code>${userId}</code>)\n` +
             `🧾 <b>Order:</b> <code>${escapeHtml(order.order_code)}</code> ($${escapeHtml(order.total_usdt)} USDT)\n` +
             `🚩 <b>Flag:</b> <b>${escapeHtml(verifyResult.code)}</b>\n` +
-            `🔑 <b>Submitted ID:</b> <code>${escapeHtml(String(rawTxInput).slice(0, 90))}</code>`
+            `🔑 <b>Submitted TxID:</b> <code>${escapeHtml(String(rawTxInput).slice(0, 90))}</code>`
         );
       }
 
       return ctx.reply(
         `${verifyResult.userMessage}\n\n` +
-          `👇 Paste your valid <b>${order.payment_method === 'USDT_CHAIN' ? 'USDT Transaction Hash (TxID)' : 'Binance Pay Order ID'}</b> below to try again:`,
+          `👇 Paste your valid <b>USDT Transaction Hash (TxID)</b> below to try again:`,
         {
           parse_mode: 'HTML',
           ...Markup.inlineKeyboard([
@@ -617,17 +567,16 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       await notifyAllAdmins(
         ctx.telegram,
         config.adminIds,
-        `💰 <b>NEW VERIFIED SALE — AUTO DELIVERED!</b>\n` +
+        `💰 <b>NEW VERIFIED BYBIT SALE — AUTO DELIVERED!</b>\n` +
           `━━━━━━━━━━━━━━━━━━━━━━\n` +
           `🧾 <b>Order:</b> <code>${escapeHtml(order.order_code)}</code>\n` +
           `👤 <b>Buyer:</b> ${username ? `@${escapeHtml(username)}` : 'User'} (<code>${userId}</code>)\n` +
           `📦 <b>Qty:</b> <b>${order.quantity} Accounts</b> ${order.is_bulk ? '(🔥 Bulk)' : ''}\n` +
           `💵 <b>Paid:</b> <b>${escapeHtml(verifyResult.proof.amountUsdt)} USDT</b> (${escapeHtml(verifyResult.proof.source)})\n` +
-          `🔑 <b>Tx Ref:</b> <code>${escapeHtml(verifyResult.proof.submittedRaw.slice(0, 64))}</code>\n` +
+          `🔑 <b>TxID:</b> <code>${escapeHtml(verifyResult.proof.submittedRaw.slice(0, 64))}</code>\n` +
           `📊 <b>Remaining Admin Stock:</b> <b>${remainingStock}</b>`
       );
     } else {
-      // Accounts unavailable -> Credited to customer's Account Balance + show Technical Issue Support card!
       const techCard = renderTechnicalIssueBalanceCreditedPayload({
         orderCode: order.order_code,
         creditedUsdt: settled.creditedUsdt,
@@ -650,7 +599,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
           `📦 <b>Ordered Qty:</b> <b>${order.quantity} Accounts</b> (Admin Stock was ${remainingStock})\n` +
           `💵 <b>Verified Paid:</b> <b>$${escapeHtml(verifyResult.proof.amountUsdt)} USDT</b> (${escapeHtml(verifyResult.proof.source)})\n` +
           `👛 <b>User New Balance:</b> <b>$${escapeHtml(settled.newWalletBalanceUsdt)} USDT</b>\n` +
-          `🔑 <b>Tx Ref:</b> <code>${escapeHtml(verifyResult.proof.submittedRaw.slice(0, 64))}</code>\n\n` +
+          `🔑 <b>TxID:</b> <code>${escapeHtml(verifyResult.proof.submittedRaw.slice(0, 64))}</code>\n\n` +
           `<i>Customer was shown the Technical Issue notice &amp; asked to contact Support. Add stock and tap Deliver below to fulfill &amp; deduct their balance automatically!</i>`,
         Markup.inlineKeyboard([
           [
@@ -832,60 +781,9 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     }
   });
 
-  // 1) BINANCE ID PAY CHECKOUT
-  bot.action(/^buy:pay_binance:(\d+)$/, async (ctx) => {
-    await ctx.answerCbQuery();
-    const qty = Number(ctx.match[1]);
-    const s = getStoreViewSettings();
-
-    if (!s.store_active) {
-      return ctx.reply('⚠️ Store checkout is temporarily paused.', { parse_mode: 'HTML' });
-    }
-
-    try {
-      const pricing = calculateTierPricing(qty, s);
-      await binancePay.syncServerTime(false);
-      const order = db.createOrder({
-        telegramId: ctx.from.id,
-        username: ctx.from.username || null,
-        productName: s.product_name,
-        quantity: pricing.quantity,
-        isBulk: pricing.isBulk,
-        unitPriceUsdt: pricing.unitPriceFormatted,
-        totalUsdt: pricing.totalFormatted,
-        paymentMethod: 'BINANCE_PAY',
-        binanceNowMs: binancePay.getBinanceNowMs(),
-        expiryMinutes: config.security.orderExpiryMinutes,
-        maxPendingPerUser: config.security.maxPendingOrdersPerUser,
-      });
-
-      sessions.set(ctx.from.id, {
-        step: 'USER_AWAITING_TX_ID',
-        orderCode: order.order_code,
-      });
-
-      const { html, keyboard } = renderInvoicePayload(order);
-      await safeReplyOrEdit(ctx, html, keyboard);
-    } catch (err) {
-      const buttons =
-        err.code === 'TOO_MANY_PENDING_ORDERS'
-          ? Markup.inlineKeyboard([
-              [Markup.button.callback('📦 View Pending Orders', 'menu:orders')],
-              [Markup.button.callback('🏠 Home', 'menu:home')],
-            ])
-          : Markup.inlineKeyboard([[Markup.button.callback('🔙 Back', 'menu:buy')]]);
-
-      await safeReplyOrEdit(
-        ctx,
-        `⚠️ <b>Cannot Create Order</b>\n\n${escapeHtml(err.message)}`,
-        buttons
-      );
-    }
-  });
-
-  // 2) USDT ALL-NETWORK SELECTOR
+  // 1) BYBIT USDT NETWORK SELECTOR (Bybit ID & BSC are excluded)
   bot.action(/^buy:pay_usdt_nets:(\d+)$/, async (ctx) => {
-    await ctx.answerCbQuery('Loading USDT networks...');
+    await ctx.answerCbQuery('Loading Bybit USDT networks...');
     const qty = Number(ctx.match[1]);
     try {
       const { html, keyboard } = await renderUsdtNetworkPickerPayload(qty);
@@ -893,7 +791,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     } catch (err) {
       await safeReplyOrEdit(
         ctx,
-        `⚠️ <b>Unable to Load USDT Networks</b>\n\n<code>${escapeHtml(err.message)}</code>`,
+        `⚠️ <b>Unable to Load Bybit USDT Networks</b>\n\n<code>${escapeHtml(err.message)}</code>`,
         Markup.inlineKeyboard([
           [Markup.button.callback('🔙 Back to Payment Options', `buy:pay:${qty}`)],
         ])
@@ -901,10 +799,10 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     }
   });
 
-  // 3) USDT SPECIFIC NETWORK ADDRESS INVOICE
-  bot.action(/^buy:usdt_net:(\d+):([A-Z0-9_]+)$/, async (ctx) => {
+  // 2) BYBIT USDT SPECIFIC NETWORK ADDRESS INVOICE (supports dots like OP.E)
+  bot.action(/^buy:usdt_net:(\d+):([A-Za-z0-9_.-]+)$/, async (ctx) => {
     const qty = Number(ctx.match[1]);
-    const networkCode = ctx.match[2];
+    const networkCode = ctx.match[2].toUpperCase();
     const s = getStoreViewSettings();
 
     if (!s.store_active) {
@@ -917,8 +815,8 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     try {
       const pricing = calculateTierPricing(qty, s);
       const [addrInfo] = await Promise.all([
-        binancePay.getUsdtDepositAddress(networkCode),
-        binancePay.syncServerTime(false),
+        bybitPay.getUsdtDepositAddress(networkCode),
+        bybitPay.syncServerTime(false),
       ]);
 
       const order = db.createOrder({
@@ -934,7 +832,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
         paymentNetworkName: addrInfo.networkName,
         depositAddress: addrInfo.address,
         depositTag: addrInfo.tag,
-        binanceNowMs: binancePay.getBinanceNowMs(),
+        exchangeNowMs: bybitPay.getExchangeNowMs(),
         expiryMinutes: config.security.orderExpiryMinutes,
         maxPendingPerUser: config.security.maxPendingOrdersPerUser,
       });
@@ -965,7 +863,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     }
   });
 
-  // 4) PAY WITH CREDITED ACCOUNT WALLET BALANCE
+  // 3) PAY WITH CREDITED ACCOUNT WALLET BALANCE
   bot.action(/^buy:pay_wallet:(\d+)$/, async (ctx) => {
     const qty = Number(ctx.match[1]);
     const s = getStoreViewSettings();
@@ -1087,10 +985,10 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
 
     const methodLabel =
       order.payment_method === 'USDT_CHAIN'
-        ? `USDT (${order.payment_network_name || order.payment_network || 'Chain'})`
+        ? `Bybit USDT (${order.payment_network_name || order.payment_network || 'Chain'})`
         : order.payment_method === 'WALLET_BALANCE'
           ? 'Account Balance'
-          : 'Binance ID Pay';
+          : 'Direct Pay';
 
     const html =
       `🧾 <b>ORDER DETAILS — #${escapeHtml(order.order_code)}</b>\n` +
@@ -1137,17 +1035,13 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       orderCode: order.order_code,
     });
 
-    const promptInstruction =
-      order.payment_method === 'USDT_CHAIN'
-        ? `👇 <b>Please paste your USDT Transaction Hash (TxID)</b> (or block explorer link) below:`
-        : `👇 <b>Please paste your Binance Pay Order ID</b> (from your Binance payment receipt) below:`;
-
     await ctx.reply(
-      `🔐 <b>AUTO-VERIFY PAYMENT</b>\n` +
+      `🔐 <b>AUTO-VERIFY BYBIT USDT PAYMENT</b>\n` +
         `━━━━━━━━━━━━━━━━━━━━━━\n` +
         `🧾 <b>Order:</b> <code>${escapeHtml(order.order_code)}</code>\n` +
+        `🌐 <b>Network:</b> <b>${escapeHtml(order.payment_network_name || order.payment_network || 'USDT')}</b>\n` +
         `💰 <b>Expected Amount:</b> <b>${escapeHtml(order.total_usdt)} USDT</b>\n\n` +
-        `${promptInstruction}`,
+        `👇 <b>Please paste your USDT Transaction Hash (TxID)</b> (or block explorer link) below:`,
       {
         parse_mode: 'HTML',
         ...Markup.inlineKeyboard([
@@ -1230,7 +1124,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
     };
   }
 
-  function renderPlanFeaturesPayload(s) {
+  function renderPlanFeaturesPayload() {
     const html =
       `✨ <b>GEMINI ULTRA (20x) — INCLUDED PLAN FEATURES</b>\n` +
       `━━━━━━━━━━━━━━━━━━━━━━\n` +
@@ -1295,7 +1189,7 @@ function registerUserHandlers({ bot, db, binancePay, config, sessions }) {
       `${buildPriceRangeBlock(s)}\n\n` +
       `🧮 <b>Quick Price Examples</b>\n` +
       `<blockquote>${breakdownLines}</blockquote>\n\n` +
-      `<blockquote>💳 <i>Binance ID Pay &amp; All-Network USDT Auto-Pay Supported</i></blockquote>`;
+      `<blockquote>💳 <i>Bybit USDT Crypto Auto-Pay Supported</i></blockquote>`;
 
     return {
       html,

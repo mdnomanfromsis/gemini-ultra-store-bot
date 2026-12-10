@@ -2,11 +2,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config({ path: path.resolve(__dirname, '..', '.env') });
 
-function parseBoolean(val, defaultValue = false) {
-  if (val === undefined || val === null || val === '') return defaultValue;
-  return ['true', '1', 'yes', 'on'].includes(String(val).trim().toLowerCase());
-}
-
 function parseAdminIds(raw) {
   if (!raw) return new Set();
   const ids = String(raw)
@@ -39,19 +34,12 @@ const config = {
     secret: (process.env.WEBHOOK_SECRET || '').trim(),
   },
 
-  binance: {
-    payId: (process.env.BINANCE_PAY_ID || '').trim(),
-    payName: (process.env.BINANCE_PAY_NAME || 'Gemini Ultra Store').trim(),
-    apiKey: (process.env.BINANCE_API_KEY || '').trim(),
-    apiSecret: (process.env.BINANCE_API_SECRET || '').trim(),
-    baseUrl: (process.env.BINANCE_API_BASE_URL || 'https://api.binance.com')
+  bybit: {
+    apiKey: (process.env.BYBIT_API_KEY || '').trim(),
+    apiSecret: (process.env.BYBIT_API_SECRET || '').trim(),
+    baseUrl: (process.env.BYBIT_API_BASE_URL || 'https://api.bybit.com')
       .trim()
       .replace(/\/+$/, ''),
-    enableOnchainDepositCheck: parseBoolean(
-      process.env.ENABLE_ONCHAIN_DEPOSIT_CHECK,
-      false
-    ),
-    strictNoteMatch: parseBoolean(process.env.STRICT_NOTE_MATCH, false),
   },
 
   security: {

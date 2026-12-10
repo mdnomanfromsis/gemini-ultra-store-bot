@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const { Telegraf } = require('telegraf');
 const config = require('./config');
 const { StoreDatabase } = require('./db/database');
-const { BinancePayService } = require('./services/binancePay');
+const { BybitPayService } = require('./services/bybitPay');
 const { registerUserHandlers } = require('./handlers/userHandlers');
 const { registerAdminHandlers } = require('./handlers/adminHandlers');
 
@@ -41,14 +41,11 @@ function createBotApp() {
     config.adminIds.add(Number(dynId));
   }
 
-  const binancePay = new BinancePayService({
+  const bybitPay = new BybitPayService({
     getCredentials: () => ({
-      payId: db.getSetting('binance_pay_id', config.binance.payId),
-      apiKey: config.binance.apiKey || db.getSetting('binance_api_key', ''),
-      apiSecret: config.binance.apiSecret || db.getSetting('binance_api_secret', ''),
-      baseUrl: config.binance.baseUrl,
-      strictNoteMatch: db.getSetting('strict_note_match', 'false') === 'true',
-      enableOnchainDepositCheck: db.getSetting('enable_onchain_deposit', 'false') === 'true',
+      apiKey: config.bybit.apiKey || db.getSetting('bybit_api_key', ''),
+      apiSecret: config.bybit.apiSecret || db.getSetting('bybit_api_secret', ''),
+      baseUrl: config.bybit.baseUrl,
     }),
   });
 
@@ -91,7 +88,7 @@ function createBotApp() {
   const adminRouter = registerAdminHandlers({
     bot,
     db,
-    binancePay,
+    bybitPay,
     config,
     sessions,
   });
@@ -99,7 +96,7 @@ function createBotApp() {
   const userRouter = registerUserHandlers({
     bot,
     db,
-    binancePay,
+    bybitPay,
     config,
     sessions,
   });
@@ -111,7 +108,7 @@ function createBotApp() {
 
     const session = sessions.get(userId);
     if (!session) {
-      // Smart auto-detect if user pastes a Binance Order ID or USDT TxHash / Explorer URL while having 1 pending order
+      // Smart auto-detect if user pastes a USDT TxHash / Explorer URL while having 1 pending order
       const text = (ctx.message.text || '').trim();
       if (text.length >= 10 && text.length <= 220 && !text.startsWith('/')) {
         const pending = db.getUserPendingOrders(userId);
@@ -140,7 +137,7 @@ function createBotApp() {
     console.error(`[Bot Error] Update ${ctx?.update?.update_id}:`, err);
   });
 
-  // Background cleanup interval for expired pending orders & periodic Binance clock sync
+  // Background cleanup interval for expired pending orders
   const cleanupTimer = setInterval(() => {
     try {
       db.expireStaleOrders();
@@ -148,10 +145,10 @@ function createBotApp() {
   }, 60_000);
   cleanupTimer.unref();
 
-  return { bot, db, binancePay, cleanupTimer };
+  return { bot, db, bybitPay, cleanupTimer };
 }
 
-function startHttpServer({ port, bot, db, binancePay, botUsername, webhookSecret, useWebhook }) {
+function startHttpServer({ port, bot, db, bybitPay, botUsername, webhookSecret, useWebhook }) {
   const secretBuf = Buffer.from(webhookSecret);
 
   const server = http.createServer((req, res) => {
@@ -160,8 +157,9 @@ function startHttpServer({ port, bot, db, binancePay, botUsername, webhookSecret
         ok: true,
         service: 'gemini-ultra-store-bot',
         bot: `@${botUsername}`,
+        gateway: 'bybit-v5-usdt',
         mode: useWebhook ? 'webhook' : 'polling',
-        binanceClockOffsetMs: binancePay.timeOffsetMs,
+        bybitClockOffsetMs: bybitPay.timeOffsetMs,
         uptimeSec: Math.round(process.uptime()),
       });
       res.writeHead(200, {
@@ -193,7 +191,6 @@ function startHttpServer({ port, bot, db, binancePay, botUsername, webhookSecret
       });
 
       req.on('end', () => {
-        // Acknowledge immediately with 200 OK so Telegram never blocks or retries
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end('{"ok":true}');
 
@@ -213,7 +210,6 @@ function startHttpServer({ port, bot, db, binancePay, botUsername, webhookSecret
     res.end('{"error":"Not Found"}');
   });
 
-  // Disable Nagle's algorithm for lowest possible TCP latency
   server.on('connection', (socket) => {
     socket.setNoDelay(true);
   });
@@ -227,11 +223,11 @@ function startHttpServer({ port, bot, db, binancePay, botUsername, webhookSecret
 }
 
 async function main() {
-  const { bot, db, binancePay, cleanupTimer } = createBotApp();
+  const { bot, db, bybitPay, cleanupTimer } = createBotApp();
 
-  console.log('🔄 Syncing server clock & pre-warming Binance USDT networks...');
-  await binancePay.syncServerTime(true);
-  binancePay.prewarmUsdtNetworks().catch(() => {});
+  console.log('🔄 Syncing server clock & pre-warming Bybit USDT networks...');
+  await bybitPay.syncServerTime(true);
+  bybitPay.prewarmUsdtNetworks().catch(() => {});
 
   await bot.telegram.setMyCommands([
     { command: 'start', description: '💎 Open Gemini Ultra Store' },
@@ -253,7 +249,7 @@ async function main() {
       port,
       bot,
       db,
-      binancePay,
+      bybitPay,
       botUsername: botInfo.username,
       webhookSecret,
       useWebhook,
@@ -286,6 +282,7 @@ async function main() {
   console.log('====================================================');
   console.log(`🚀 Gemini Ultra Store Bot is LIVE as @${botInfo.username}`);
   console.log(`⚡ Transport Mode  : ${useWebhook ? 'HIGH-SPEED WEBHOOK (100 max conn)' : 'LONG POLLING'}`);
+  console.log(`💳 Payment Gateway : Bybit V5 USDT (No Bybit ID / No BSC)`);
   console.log(`📦 Available Stock : ${db.getAvailableStockCount()} Account(s)`);
   console.log(`👮 Admin IDs       : ${[...config.adminIds].join(', ') || '(Use /claimadmin in Telegram)'}`);
   console.log('====================================================');
